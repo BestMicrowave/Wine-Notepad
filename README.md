@@ -1,20 +1,81 @@
 # Wine Notepad
 
-A tabbed text editor and notepad for Windows (not related to the Wine compatibility layer), built on Electron and the Monaco editor.
+Wine Notepad is a text editor for Windows and a clone of [Sublime Text](https://www.sublimetext.com) and [Notepad++](https://notepad-plus-plus.org). It pairs Sublime Text's command palette and multiple cursors with Notepad++'s bookmarks, line tools and encoding support.
 
-- `npm install`, then `npm start` runs it.
-- `npm run lint` checks the code.
-- `npm test` runs the unit tests. `npm run test:app` drives the real app (set `APP_BIN` to test a packaged build).
-- `npm run dist` builds the installer and the portable exe into `release/`. On Linux this needs Wine, with 32-bit support.
+## Download
 
-`src/main` reads and writes files, `src/renderer` is the window, `src/shared` is the search code both use.
-Unsaved text, open tabs and settings live in `%APPDATA%\Wine Notepad`. Notes live in `Documents\Wine Notepad`.
-Earlier versions were called Sublime Notepad (1.0.0) and Wine (1.1.0). `src/main/migrate.js` carries their data over on the first start, and the installer removes the old app.
+Get the installer from the [latest release](https://github.com/BestMicrowave/Wine-Notepad/releases/latest). It needs 64-bit Windows 10 or later.
 
-## Releasing
+Windows may warn about an unknown publisher, because the installer isn't signed. Choose **More info**, then **Run anyway**.
+
+After that, Wine Notepad offers new versions itself. To look for one, choose **Preferences > Check for updates**.
+
+## Features
+
+**From Sublime Text**
+
+* Command palette (`Ctrl+Shift+P`)
+* Go to any file (`Ctrl+P`), line (`Ctrl+G`) or symbol (`Ctrl+R`)
+* Edit in several places at once (`Ctrl+D`, `Alt+F3`, `Ctrl+Shift+L`)
+* Folder sidebar, minimap, split view (`Alt+Shift+2`) and four colour themes
+
+**From Notepad++**
+
+* Unsaved tabs come back after you close the app
+* Find and replace across a folder (`Ctrl+Shift+F`)
+* Bookmarks (`Ctrl+F2` to set one, `F2` for the next)
+* Sort lines, and remove duplicate lines, empty lines or trailing spaces
+* Change a file's encoding and line endings
+* Right-click a file and choose **Edit with Wine Notepad**
+
+**For notes**
+
+* `Ctrl+Alt+N` starts a note that saves itself as you type, in `Documents\Wine Notepad`
+* Markdown preview (`Ctrl+Shift+M`)
+
+It doesn't have macros or plugins, and it can't open files larger than 64 MB.
+
+## The issue list
+
+Bugs and ideas are on the [issues page](https://github.com/BestMicrowave/Wine-Notepad/issues). Search it before you open a new issue. If yours is already there, add a reaction to it instead of a "+1" comment.
+
+## Filing a bug
+
+1. Start with a short **subject** that identifies the problem.
+2. Describe what happened and what you expected instead.
+3. List the **steps** that make it happen, with a sample of the text if that matters.
+4. Include your Windows version and your Wine Notepad version, which is under **Preferences > About Wine Notepad**.
+
+## Filing a feature request
+
+1. Start with a short **subject** that identifies the idea.
+2. Explain what it would do and why it would help.
+3. If Sublime Text or Notepad++ already does it, say which one.
+
+## Building from source
+
+You need [Git](https://git-scm.com) and [Node.js](https://nodejs.org) 24 or later.
+
+```powershell
+git clone https://github.com/BestMicrowave/Wine-Notepad.git
+cd Wine-Notepad
+npm install
+npm start
+```
+
+* `npm run lint` checks the code.
+* `npm test` runs the unit tests, and `npm run test:app` drives the real app.
+* `npm run dist` builds the installer into `release/`.
+
+`src/main` reads and writes files, `src/renderer` is the window, and `src/shared` is code that both use. The app is built on [Electron](https://www.electronjs.org) and the [Monaco editor](https://github.com/microsoft/monaco-editor).
+
+### Releasing
 
 1. Raise the version with `npm version patch --no-git-tag-version` and push it to `main`.
-2. On GitHub, publish a new release with a matching tag, such as `v0.1.3`. Pushing the tag works too.
+2. [Publish a release](https://github.com/BestMicrowave/Wine-Notepad/releases/new) whose tag matches the version, such as `v0.1.3`.
 
-GitHub then tests the app on Windows, builds the installer and puts it on the releases page.
-Installed copies see it within six hours, or the next time they start, and offer to update.
+GitHub then tests the app on Windows, builds the installer and adds it to the release. Installed copies offer the update within six hours, or the next time they start.
+
+---
+
+Wine Notepad is an independent project. It isn't affiliated with Sublime HQ, Notepad++ or the Wine project.

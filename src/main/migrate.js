@@ -1,8 +1,8 @@
-// Carries tabs, unsaved text, settings and notes over from the names this app had before.
+// On the first start, brings in tabs, unsaved text, settings and notes from another folder.
 import { cpSync, existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 
-const OLD_NAMES = ['Wine', 'Sublime Notepad']; // newest first
+const OLD_NAMES = ['Wine', 'Sublime Notepad']; // the first one found is used
 
 export function migrate({ appData, documents, newData, newNotes }) {
   if (existsSync(path.join(newData, 'session.json'))) return;

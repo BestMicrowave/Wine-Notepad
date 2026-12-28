@@ -5,7 +5,7 @@
   WriteRegStr HKCU "Software\Classes\${CLASS}\shell\WineNotepad\command" "" '"$INSTDIR\${APP_EXECUTABLE_FILENAME}" "%1"'
 !macroend
 
-; Uninstalls an earlier version that went by another name. Its data stays.
+; Uninstalls the app with this ID, if it is installed. Its data stays.
 !macro RemoveOldApp ID
   ReadRegStr $R0 HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\${ID}" "QuietUninstallString"
   ${If} $R0 != ""
@@ -16,8 +16,8 @@
 !macro customInstall
   !insertmacro AddMenuEntry "*" "Edit with Wine Notepad"
   !insertmacro AddMenuEntry "Directory" "Open in Wine Notepad"
-  !insertmacro RemoveOldApp "3acf2666-4869-5a06-ba74-86d33d849576" ; Sublime Notepad 1.0.0
-  !insertmacro RemoveOldApp "f22ce79f-21d3-5de3-901e-99886fc5449c" ; Wine 1.1.0
+  !insertmacro RemoveOldApp "3acf2666-4869-5a06-ba74-86d33d849576"
+  !insertmacro RemoveOldApp "f22ce79f-21d3-5de3-901e-99886fc5449c"
 !macroend
 
 !macro customUnInstall
