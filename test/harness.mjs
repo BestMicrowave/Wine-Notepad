@@ -23,6 +23,18 @@ export function makeApp() {
   const errors = [];
   let app;
   let page;
+  let pid;
+
+  // Resolves once the app has ended, and says what was left if it did not.
+  async function ended(stop) {
+    const done = app.waitForEvent('close');
+    await stop();
+    await done.catch((e) => {
+      let running = true;
+      try { process.kill(pid, 0); } catch { running = false; }
+      throw new Error(`the app did not close (its process is ${running ? 'still running' : 'gone'})`, { cause: e });
+    });
+  }
 
   const self = {
     root,
@@ -39,11 +51,12 @@ export function makeApp() {
       page = await app.firstWindow();
       page.on('pageerror', (e) => errors.push(e.message));
       page.on('console', (m) => { if (m.type() === 'error' && !/inline event handler|404/.test(m.text())) errors.push(m.text()); });
-      if (wait) { await page.waitForSelector('body[data-ready]'); await page.waitForTimeout(200); }
+      if (wait) { await page.waitForSelector('body[data-ready]'); await page.waitForTimeout(200); pid = await app.evaluate(() => process.pid); }
       return page;
     },
-    async quit() { const done = app.waitForEvent('close'); page.evaluate(() => { window.api.quit(); }).catch(() => {}); await done; },
-    async kill() { const done = app.waitForEvent('close'); app.process().kill('SIGKILL'); await done; },
+    quit: () => ended(() => { page.evaluate(() => { window.api.quit(); }).catch(() => {}); }),
+    // Not app.process(): on Windows that is the shell Playwright starts the app from.
+    kill: () => ended(() => process.kill(pid, 'SIGKILL')),
     async dispose() { await app?.close().catch(() => {}); rmSync(root, { recursive: true, force: true }); },
     stub: (name, value) => app.evaluate(({ dialog }, [n, v]) => { dialog[n] = async () => v; }, [name, value]),
     key: (k) => page.keyboard.press(k),
