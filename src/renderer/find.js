@@ -101,7 +101,7 @@ async function run() {
   const wanted = globFilter(include);
   // Open tabs are searched here so unsaved edits count. The worker skips them.
   for (const doc of docs) {
-    if (root && !within(doc.path, root)) continue;
+    if (doc.hex || (root && !within(doc.path, root))) continue;
     if (!wanted(root ? relative(root, doc.path) : doc.path ? baseName(doc.path) : title(doc))) continue;
     const matches = searchText(doc.model.getValue(), re, 2000);
     if (matches.length) { const file = { path: doc.path, doc, matches }; results.push(file); drawFile(file); }
@@ -110,7 +110,7 @@ async function run() {
   if (root) {
     done = await new Promise((resolve) => {
       running.set(id, resolve);
-      api.search(id, { root, options: opts, include, skip: docs.filter((d) => d.path).map((d) => d.path) });
+      api.search(id, { root, options: opts, include, skip: docs.filter((d) => d.path && !d.hex).map((d) => d.path) });
     });
   }
   if (id !== turn) return false;

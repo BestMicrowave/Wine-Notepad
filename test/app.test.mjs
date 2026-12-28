@@ -17,7 +17,6 @@ before(async () => {
   writeFileSync(file('src', 'app.js'), '// Greets people\nimport { readFile } from "node:fs";\n\nexport function greet(name) {\n  const total = 42;\n  return `Hello ${name}, ${total}`;\n}\n\nclass Person {\n  constructor(name) { this.name = name; }\n}\n');
   writeFileSync(file('src', 'other.js'), 'greet("one");\r\ngreet("two");\r\n');
   writeFileSync(file('latin.txt'), Buffer.from([0x63, 0x61, 0x66, 0xe9]));
-  writeFileSync(file('pic.bin'), Buffer.from([1, 0, 2, 0]));
   page = await launch();
 });
 after(app.dispose);
@@ -119,12 +118,6 @@ test('old encodings are detected and kept', async () => {
   await type('\u4f60'); await key('Control+S');
   await answer('Save as UTF-8');
   await until(() => readFileSync(file('latin.txt'), 'utf8') === 'cafés你');
-});
-
-test('binary files are refused with a reason', async () => {
-  await page.locator('#tree .row', { hasText: 'pic.bin' }).click();
-  await until(async () => /binary/.test(await page.locator('#ask-text').textContent()));
-  await key('Escape');
 });
 
 test('notes save themselves and are found with Go to file', async () => {

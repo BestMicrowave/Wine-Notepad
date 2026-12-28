@@ -219,6 +219,8 @@ test('following a log shows new lines and keeps to the end', async () => {
   // Also when there is no log for a while.
   appendFileSync(file('app.log'), 'more\n'.repeat(80));
   await until(async () => /more/.test(await text()) && !/new day/.test(await text()));
+  // Not quite at the end, the view must not be left below the shorter text either.
+  await page.mouse.move(700, 300); await page.mouse.wheel(0, -200); await page.waitForTimeout(400);
   renameSync(file('app.log'), file('app.log.2'));
   await until(async () => (await notice()).includes('This file was moved or deleted'));
   writeFileSync(file('app.log'), 'next day\n');

@@ -40,6 +40,7 @@ After that, Wine Notepad offers new versions itself. To look for one, choose **P
 * Change a file's encoding and line endings
 * Right-click a file and choose **Edit with Wine Notepad**, or make it the default with **Preferences > Open .txt files by default** (Windows)
 * Follow a log file as it grows, with **View > Follow the end of the file**
+* See any file as bytes with **View > Hex view** (`Ctrl+Shift+H`), and search it for text or bytes. Pictures, programs and other files that aren't text open there by themselves, whatever their size.
 * Keep the window above others, with **View > Always on top**
 * Print (`Ctrl+Alt+P`)
 
@@ -63,7 +64,7 @@ After that, Wine Notepad offers new versions itself. To look for one, choose **P
 * Markdown preview, with pictures and checklists you can tick (`Ctrl+Shift+M`)
 * Spell check for notes, Markdown and plain text, in US or UK English. Right-click an underlined word for suggestions, or press `F7` for the next one. It works offline.
 
-It doesn't have plugins, and it can't open files larger than 64 MB.
+It doesn't have plugins, and files larger than 64 MB open only in the hex view.
 
 ## The issue list
 

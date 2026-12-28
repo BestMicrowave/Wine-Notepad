@@ -22,7 +22,9 @@ import { fileHistory, initHistory, recoverDeleted } from './history.js';
 import { initMacros, macroCommands, manageMacros, recording, runAction, runCommand, runLast, runTimes, runToEnd, saveMacro, steady, toggleRecording, watchForMacros } from './macros.js';
 import { initShortcuts, openShortcuts } from './shortcuts.js';
 import { checkForUpdates, initUpdates } from './updates.js';
+import { drawBytes, makeHexView } from './hex.js';
 import { APP_NAME, ENCODING_NAMES, SETTINGS } from './defaults.js';
+import { inHex, looksBinary, parsePosition } from '../shared/bytes.js';
 import { countWords, fromBase64, lineTools, mapLines, toBase64 } from '../shared/text-tools.js';
 
 const api = window.api;
@@ -63,6 +65,7 @@ const editorOptions = () => ({
   lineNumbers: settings.lineNumbers ? 'on' : 'off',
 });
 const editors = [];
+const hexViews = [];
 const pathOf = (model) => docs.find((d) => d.model === model)?.path;
 const forEditors = { editors, settings, set, pathOf, current: () => current(), focusEditor: () => focusEditor(), ed: () => ed() };
 initSpelling({ ...forEditors, systemLanguage: boot.language }, $('panes'));
@@ -90,23 +93,39 @@ function makeEditor(i) {
   watchEditor(editor);
   watchForErrors(editor);
   watchForMacros(editor);
+  hexViews[i] = makeHexView($(`pane${i}`), {
+    style: editorOptions, keysFor: (id) => keysFor(id), openAsText, goTo: () => gotoAnything(':'),
+    changed: () => { if (pane === i) drawPosition(); saveSoon(); },
+    focused: () => { if (pane !== i) { pane = i; activated(); } },
+  });
 }
 makeEditor(0);
 
-const current = () => shown[pane];
+const active = () => shown[pane];
+// The tab whose text can be edited. A tab that shows bytes has none.
+const current = () => (active()?.hex ? null : active());
+const hexView = () => (active()?.hex ? hexViews[pane] : null);
 const ed = () => compareEditor() || editors[pane];
 const allEditors = () => [...editors, compareEditor()].filter(Boolean);
 const editorFocused = () => allEditors().some((e) => e.hasTextFocus());
-const focusEditor = () => ed().focus();
+const focusEditor = () => (hexView() || ed()).focus();
+function keepView(i) {
+  const doc = shown[i];
+  if (doc && !doc.model.isDisposed()) doc.views[i] = doc.hex ? hexViews[i].state() : editors[i].saveViewState();
+}
 
 function show(doc, i = pane, { focus = true } = {}) {
   if (comparing() && comparing().doc !== doc) closeCompare({ focus: false });
   const old = shown[i];
   if (old !== doc) {
-    if (old && !old.model.isDisposed()) old.views[i] = editors[i].saveViewState();
+    keepView(i);
     shown[i] = doc;
-    editors[i].setModel(doc?.model ?? null);
-    if (doc?.views[i]) editors[i].restoreViewState(doc.views[i]);
+    editors[i].setModel(doc && !doc.hex ? doc.model : null);
+    if (doc?.hex) hexViews[i].show(doc, doc.views[i]);
+    else {
+      hexViews[i].hide();
+      if (doc?.views[i]) editors[i].restoreViewState(doc.views[i]);
+    }
   }
   if (doc) { use(doc); pane = i; }
   $('empty').hidden = !!doc || i !== 0 || split;
@@ -120,12 +139,12 @@ function activated() {
   drawProblems();
   drawNotice();
   drawPreview();
-  markActive(current()?.path);
+  markActive(active()?.path);
   drawTitle();
   saveSoon();
 }
 function drawTitle() {
-  const doc = current();
+  const doc = active();
   $('wintitle').textContent = doc ? (doc.path && !D.isNote(doc) ? doc.path : D.title(doc)) : APP_NAME;
   document.title = doc ? `${D.title(doc)} - ${APP_NAME}` : APP_NAME;
 }
@@ -137,9 +156,10 @@ D.hooks.changed = (doc, stateChanged) => {
   drawTabs();
   if (stateChanged) {
     drawNotice();
-    if (doc === current()) activated();
+    if (doc.hex) drawBytes(doc);
+    if (doc === active()) activated();
   }
-  if (doc === current()) { clearTimeout(statusTimer); statusTimer = setTimeout(() => { drawStatus(); drawTitle(); drawPreview(); }, 200); }
+  if (doc === active()) { clearTimeout(statusTimer); statusTimer = setTimeout(() => { drawStatus(); drawTitle(); drawPreview(); }, 200); }
   saveSoon();
 };
 D.hooks.removed = (doc, at) => {
@@ -173,6 +193,32 @@ async function open(path, i = pane) {
 async function openMany(entries) {
   for (const { path, isDir } of entries) if (isDir) await showFolder(path); else await open(path);
 }
+async function openHex(path) {
+  const doc = await D.openHex(path);
+  if (doc) { noteRecent(path); show(doc); }
+  return doc;
+}
+// Shows the file of this tab as bytes, or goes from there to its text.
+async function toggleHex() {
+  const doc = active();
+  if (!doc) return;
+  if (doc.hex) return openAsText(doc);
+  if (!doc.path || !doc.mtime || doc.missing) return say('Save this first. The hex view shows files on your computer.');
+  if (await openHex(doc.path) && D.isDirty(doc)) say('This is the file as it was last saved.');
+}
+async function openAsText(doc) {
+  const start = doc.hex.blocks.get(0) || (await api.readBytes(doc.path, 0, 8000)).bytes;
+  if (!D.findPath(doc.path) && start && looksBinary(start)) {
+    const pick = await ask({
+      title: `${D.baseName(doc.path)} doesn't look like text`,
+      text: 'Most of it may show as random characters, and saving it as text could damage the file.',
+      buttons: ['Open as text', 'Cancel'],
+    });
+    if (pick !== 0) return;
+  }
+  const text = await D.openPath(doc.path, { asText: true });
+  if (text) show(text);
+}
 const newFile = () => show(D.addUntitled());
 const newNote = async () => { const doc = await D.newNote(); if (doc) show(doc); };
 
@@ -201,11 +247,12 @@ api.onDirChanged(() => { index.folder = null; drawTree(); D.checkDisk(); });
 // ---- notice, status, preview -------------------------------------------
 
 function drawNotice() {
-  const doc = current();
+  const doc = active();
   const box = $('notice');
   box.hidden = !doc || !(doc.conflict || doc.missing || doc.damaged || doc.follow);
   if (box.hidden) return;
-  if (doc.missing) box.replaceChildren(el('span', {}, 'This file was moved or deleted. Its text is still here.'), el('button', { class: 'btn', onclick: () => D.save(doc) }, 'Save it again'));
+  if (doc.missing && doc.hex) box.replaceChildren(el('span', {}, 'This file was moved or deleted.'));
+  else if (doc.missing) box.replaceChildren(el('span', {}, 'This file was moved or deleted. Its text is still here.'), el('button', { class: 'btn', onclick: () => D.save(doc) }, 'Save it again'));
   else if (doc.conflict) {
     box.replaceChildren(
       el('span', {}, 'Another program changed this file while you had unsaved edits.'),
@@ -226,6 +273,11 @@ $('notice').addEventListener('click', (e) => { if (e.target.closest('button')) f
 
 function drawPosition() {
   const doc = current();
+  if (active()?.hex) {
+    const [start, end] = hexView().selected();
+    $('st-pos').textContent = active().hex.size ? `Position ${start.toLocaleString()} (${inHex(start)})${end > start ? `, ${(end - start + 1).toLocaleString()} selected` : ''}` : '';
+    return;
+  }
   if (!doc) { $('st-pos').textContent = ''; return; }
   const all = ed().getSelections() || [];
   const picked = all.reduce((n, s) => n + doc.model.getValueLengthInRange(s), 0);
@@ -293,17 +345,18 @@ function print() {
 function toggleSplit() {
   closeCompare({ focus: false });
   if (!split) {
-    if (!current()) return;
+    if (!active()) return;
     split = true;
     $('pane1').hidden = false;
     if (!editors[1]) makeEditor(1);
-    const doc = current();
+    const doc = active();
     show(lastUsed.find((d) => d !== doc) || doc, 1);
   } else {
-    const keep = current();
+    const keep = active();
     split = false;
-    if (shown[1] && !shown[1].model.isDisposed()) shown[1].views[1] = editors[1].saveViewState();
+    keepView(1);
     editors[1].setModel(null);
+    hexViews[1].hide();
     shown[1] = null;
     $('pane1').hidden = true;
     pane = 0;
@@ -377,6 +430,7 @@ function set(key, value) {
 }
 function applySettings() {
   for (const e of editors) e?.updateOptions({ ...editorOptions(), ...steady() });
+  for (const view of hexViews) view?.style();
   updateCompare();
   $('sidebar').hidden = $('side-resize').hidden = !settings.sidebar;
   document.documentElement.style.setProperty('--side-width', `${settings.sideWidth}px`);
@@ -403,10 +457,21 @@ $('side-resize').onpointerdown = (e) => {
 
 // ---- palettes ----------------------------------------------------------
 
+// For Go to line in the hex view, where a file has positions instead.
+function positions(typed) {
+  const { size } = active().hex;
+  const at = parsePosition(typed, size);
+  return {
+    query: '',
+    items: at === null ? [] : [{ label: `Go to position ${at.toLocaleString()} (${inHex(at)})`, run: () => hexView()?.goTo(at) }],
+    empty: size ? `Type a position from 0 to ${(size - 1).toLocaleString()}, or start with 0x to give it as hex.` : 'This file is empty.',
+  };
+}
 function gotoAnything(value = '') {
   let files = [];
   let notes = [];
   const source = (text) => {
+    if (hexView() && text.startsWith(':')) return positions(text.slice(1));
     const line = text.match(/^(.*?):(\d*)$/);
     if (line && !line[1]) {
       const n = Number(line[2]);
@@ -431,7 +496,7 @@ function gotoAnything(value = '') {
     files.forEach((p) => add(p, D.relative(env.folder, p), ''));
     return { query, items, empty: env.folder ? 'No file matches.' : 'No file matches. Open a folder to search all of its files.' };
   };
-  const palette = openPalette(source, { value, placeholder: 'Go to a file, or type : and a line number', oncancel: focusEditor });
+  const palette = openPalette(source, { value, placeholder: `Go to a file, or type : and a ${hexView() ? 'position' : 'line number'}`, oncancel: focusEditor });
   folderFiles().then((list) => { files = list; if (list.length) palette.refresh(); });
   api.notes().then((list) => { if (list.length) { notes = list; palette.refresh(); } });
 }
@@ -463,6 +528,7 @@ const c = (group, title, keys, run, more) => {
 };
 // macro: the command changes or moves through the text, so a macro can hold it.
 // 'seen' means macros notice what it does by themselves.
+const either = (inHexView, inText) => () => { const view = hexView(); return view ? inHexView(view) : inText(); };
 const editorOnly = { inEditor: true, macro: true };
 const inMacro = { macro: true };
 const seen = { macro: 'seen' };
@@ -482,7 +548,7 @@ const ownCommands = [
   c('File', 'Recover a deleted file…', null, recoverDeleted),
   c('File', 'Keep file history', null, toggle('history'), { on: () => settings.history, divider: true }),
   c('File', 'Print…', 'Ctrl+Alt+P', print, { divider: true }),
-  c('File', 'Close tab', ['Ctrl+W', 'Ctrl+F4'], () => current() && D.close(current())),
+  c('File', 'Close tab', ['Ctrl+W', 'Ctrl+F4'], () => active() && D.close(active())),
   c('File', 'Close all tabs', null, () => closeAll(docs)),
   c('File', 'Reopen closed tab', 'Ctrl+Shift+T', reopenClosed, { divider: true }),
   c('File', 'Exit', null, () => api.quit(), { hint: 'Alt+F4' }),
@@ -490,7 +556,7 @@ const ownCommands = [
   c('Edit', 'Undo', null, act('undo'), { ...inMacro, hint: 'Ctrl+Z' }),
   c('Edit', 'Redo', null, act('redo'), { ...inMacro, hint: 'Ctrl+Y', divider: true }),
   c('Edit', 'Cut', null, act('editor.action.clipboardCutAction'), { hint: 'Ctrl+X' }),
-  c('Edit', 'Copy', null, act('editor.action.clipboardCopyAction'), { hint: 'Ctrl+C' }),
+  c('Edit', 'Copy', null, either((hex) => hex.copy(), act('editor.action.clipboardCopyAction')), { hint: 'Ctrl+C' }),
   c('Edit', 'Paste', null, async () => { const text = await api.readClipboard(); if (typeof text === 'string' && current()) { focusEditor(); ed().trigger('keyboard', 'paste', { text }); } }, { hint: 'Ctrl+V', divider: true }),
   c('Edit', 'Duplicate line or selection', 'Ctrl+Shift+D', act('editor.action.duplicateSelection'), editorOnly),
   c('Edit', 'Delete line', 'Ctrl+Shift+K', act('editor.action.deleteLines'), editorOnly),
@@ -501,7 +567,7 @@ const ownCommands = [
   c('Edit', 'Toggle block comment', 'Ctrl+Shift+/', act('editor.action.blockComment'), { ...editorOnly, divider: true }),
   c('Edit', 'Insert date and time', 'F5', () => insert(new Date().toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' })), editorOnly),
 
-  c('Selection', 'Select all', null, act('editor.action.selectAll'), { ...inMacro, hint: 'Ctrl+A' }),
+  c('Selection', 'Select all', null, either((hex) => hex.selectAll(), act('editor.action.selectAll')), { ...inMacro, hint: 'Ctrl+A' }),
   c('Selection', 'Select line', 'Ctrl+L', act('expandLineSelection'), editorOnly),
   c('Selection', 'Expand selection', 'Alt+Shift+Right', act('editor.action.smartSelect.expand'), editorOnly),
   c('Selection', 'Shrink selection', 'Alt+Shift+Left', act('editor.action.smartSelect.shrink'), { ...editorOnly, divider: true }),
@@ -511,10 +577,10 @@ const ownCommands = [
   c('Selection', 'Add cursor above', 'Ctrl+Alt+Up', act('editor.action.insertCursorAbove'), editorOnly),
   c('Selection', 'Add cursor below', 'Ctrl+Alt+Down', act('editor.action.insertCursorBelow'), editorOnly),
 
-  c('Find', 'Find…', 'Ctrl+F', act('actions.find'), seen),
+  c('Find', 'Find…', 'Ctrl+F', either((hex) => hex.openFind(), act('actions.find')), seen),
   c('Find', 'Replace…', 'Ctrl+H', act('editor.action.startFindReplaceAction'), seen),
-  c('Find', 'Find next', 'F3', act('editor.action.nextMatchFindAction'), seen),
-  c('Find', 'Find previous', 'Shift+F3', act('editor.action.previousMatchFindAction'), { ...seen, divider: true }),
+  c('Find', 'Find next', 'F3', either((hex) => hex.find(), act('editor.action.nextMatchFindAction')), seen),
+  c('Find', 'Find previous', 'Shift+F3', either((hex) => hex.find(true), act('editor.action.previousMatchFindAction')), { ...seen, divider: true }),
   c('Find', 'Find in files…', 'Ctrl+Shift+F', () => openFind(selectedText())),
   c('Find', 'Find in notes…', 'Ctrl+Alt+F', () => openFindInNotes(selectedText()), { divider: true }),
   c('Find', 'Toggle bookmark', 'Ctrl+F2', () => toggleBookmark(), inMacro),
@@ -529,8 +595,9 @@ const ownCommands = [
   c('View', 'Spaces and tabs', null, toggle('whitespace'), { on: () => settings.whitespace, divider: true }),
   c('View', 'Split view', 'Alt+Shift+2', toggleSplit, { on: () => split }),
   c('View', 'Markdown preview', 'Ctrl+Shift+M', togglePreview, { on: () => previewOn }),
+  c('View', 'Hex view', 'Ctrl+Shift+H', toggleHex, { on: () => !!active()?.hex }),
   c('View', 'Follow the end of the file', null, () => follow(current()), { on: () => !!current()?.follow, divider: true }),
-  c('View', 'Pin tab', null, () => pin(current()), { on: () => !!current()?.pinned }),
+  c('View', 'Pin tab', null, () => pin(active()), { on: () => !!active()?.pinned }),
   c('View', 'Always on top', null, async () => { onTop = await api.onTop(!onTop) === true; }, { on: () => onTop, divider: true }),
   c('View', 'Fold all', 'Ctrl+K Ctrl+1', act('editor.foldAll'), editorOnly),
   c('View', 'Unfold all', 'Ctrl+K Ctrl+J', act('editor.unfoldAll'), { ...editorOnly, divider: true }),
@@ -635,7 +702,7 @@ async function compareFile(path) {
 function pickCompare() {
   const doc = current();
   if (!doc) return;
-  const items = docs.filter((d) => d !== doc).map((d) => ({ label: D.title(d), detail: d.path ? D.dirName(d.path) : 'Not saved yet', run: () => compareTabs(d) }));
+  const items = docs.filter((d) => d !== doc && !d.hex).map((d) => ({ label: D.title(d), detail: d.path ? D.dirName(d.path) : 'Not saved yet', run: () => compareTabs(d) }));
   if (doc.path && doc.mtime && !doc.missing) items.push({ label: 'The saved version of this file', detail: 'Shows what you have changed since you saved', run: () => compareFile(doc.path) });
   items.push({ label: 'Choose a file…', run: async () => {
     const [path] = await api.openDialog(settings.lastFolder) || [];
@@ -665,7 +732,8 @@ function toggleAutoSave() {
 
 const atEnd = (e) => e.getScrollTop() + e.getLayoutInfo().height >= e.getTopForLineNumber(e.getModel().getLineCount()) + 4;
 // Puts the last line at the bottom, also when the file has become much shorter.
-const toEnd = (e) => e.setScrollTop(Math.max(0, e.getBottomForLineNumber(e.getModel().getLineCount()) + 8 - e.getLayoutInfo().height), monaco.editor.ScrollType.Immediate);
+const endTop = (e) => Math.max(0, e.getBottomForLineNumber(e.getModel().getLineCount()) + 8 - e.getLayoutInfo().height);
+const toEnd = (e) => e.setScrollTop(endTop(e), monaco.editor.ScrollType.Immediate);
 function follow(doc) {
   if (!doc) return;
   if (!doc.follow && (!doc.path || !doc.mtime || doc.missing)) return say('Only a file on this computer can be followed.');
@@ -681,8 +749,10 @@ async function followLogs() {
   following = true;
   try {
     for (const doc of docs.filter((d) => d.follow)) {
-      const views = editors.filter((e, i) => shown[i] === doc && atEnd(e));
-      if (await (doc.missing ? D.lookAgain(doc) : D.readNew(doc))) views.forEach((e) => { if (e.getModel() === doc.model) toEnd(e); });
+      const ended = editors.filter((e, i) => shown[i] === doc && atEnd(e));
+      if (!(await (doc.missing ? D.lookAgain(doc) : D.readNew(doc)))) continue;
+      // A log that started over can also be so short that all of it is above the view.
+      for (const e of editors) if (e.getModel() === doc.model && (ended.includes(e) || e.getScrollTop() > endTop(e))) toEnd(e);
     }
   } finally {
     following = false;
@@ -701,7 +771,7 @@ initMacros({
   // Takes the shortcut of a macro that is gone, or hands it to the macro's new name.
   dropKeys: (id, to) => { const { [id]: had, ...rest } = settings.keys; saveKeys(had && to ? { ...rest, [to]: had } : rest); },
 });
-initTabs({ current, other: () => (split ? shown[1 - pane] : null), show, open, newFile, focusEditor, changed: saveSoon, compareTabs, keysFor });
+initTabs({ current: active, other: () => (split ? shown[1 - pane] : null), show, open, openHex, newFile, focusEditor, changed: saveSoon, compareTabs, keysFor });
 initPickers({ current, set, act, activated, drawStatus, drawTheme, focusEditor });
 menuChanged = initMenubar({ commands, run: runCommand, focusEditor, editorFocused });
 const refreshKeys = bindKeys({ commands, run: runCommand, editorFocused, onChord: say });
@@ -741,7 +811,7 @@ initSidebar({
   open, openFolder, changed: saveSoon,
   openSplit: async (path) => { if (!split) toggleSplit(); open(path, split ? 1 : 0); },
   findIn: (path) => openFind('', path),
-  compareFile,
+  compareFile, openHex,
   closeFolder: () => setFolder(null),
   // from and to: a file, or a folder with everything in it.
   renamed: (from, to) => {
@@ -775,7 +845,7 @@ function saveSession() {
   saveTimer = null;
   // Closed before the last session finished loading: keep the tabs still to come.
   if (!restored) return writeSession({ ...session, tabs: [...docs.map(D.describeDoc), ...(session?.tabs || [])] });
-  shown.forEach((doc, i) => { if (doc) doc.views[i] = editors[i].saveViewState(); });
+  shown.forEach((_doc, i) => keepView(i));
   return writeSession({
     tabs: docs.map(D.describeDoc), shown: shown.map((d) => d?.id ?? null), pane, split, folder: env.folder, expanded: expandedFolders(), recent, previewOn,
   });

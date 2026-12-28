@@ -5,6 +5,7 @@ import { Worker } from 'node:worker_threads';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import path from 'node:path';
 import { makePaths } from '../shared/paths.js';
+import { findBytes, readBytes } from './bytes.js';
 import { checkCode } from './checkers.js';
 import { readText, renamePath, retry, textOf, writeAtomic, writeText } from './files.js';
 import { makeHistory } from './history.js';
@@ -245,6 +246,10 @@ handle('file:write', async (file, text, encoding, { keep = false, auto = false }
   return result;
 });
 handle('file:added', (file, last) => retry(() => readAdded(file, last)));
+handle('bytes:read', readBytes);
+let byteSearch = 0;
+handle('bytes:stop', () => { byteSearch++; });
+handle('bytes:find', (file, job) => { const mine = ++byteSearch; return findBytes(file, job, () => mine !== byteSearch); });
 handle('history:list', history.list);
 handle('history:read', history.read);
 handle('history:gone', history.gone);

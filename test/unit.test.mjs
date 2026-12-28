@@ -6,6 +6,7 @@ import { open } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import nspell from 'nspell';
+import { findBytes, readBytes } from '../src/main/bytes.js';
 import { checkCode, columnOf, readBash, readC, readGo, readLua, readPhp, readPowerShell, readRuby, readRuff } from '../src/main/checkers.js';
 import { decode, detect, encode, isBinary, isLossless } from '../src/main/encoding.js';
 import { readText, renamePath, replaceBytes, retry, writeText } from '../src/main/files.js';
@@ -18,6 +19,7 @@ import { makeRunner } from '../src/main/runner.js';
 import { readAdded, wholeCharacters } from '../src/main/tail.js';
 import { keyName } from '../src/renderer/keys.js';
 import { forMac, inSymbols } from '../src/renderer/mac-keys.js';
+import { hexText, kindOf, needlesFor, parseBytes, parsePosition, plainText } from '../src/shared/bytes.js';
 import { EXTRA_WORDS } from '../src/shared/extra-words.js';
 import { checkHtml } from '../src/shared/markup.js';
 import { makeConsole, placesIn } from '../src/shared/output.js';
@@ -499,4 +501,72 @@ test('places in output', () => {
   assert.equal(place('./x.go:3:5: undefined: a'), './x.go|3|5');
   assert.equal(place('Serving on http://0.0.0.0:8000/. Stop with Ctrl+C'), 'http://0.0.0.0:8000/');
   assert.equal(place('12:30:45 took 10:20, a 3.5:2 ratio'), '');
+});
+
+test('bytes are found forwards and backwards, also across the pieces a file is read in', async () => {
+  const dir = mkdtempSync(path.join(tmpdir(), 'bytes-'));
+  const file = path.join(dir, 'x.bin');
+  const piece = 1024 * 1024;
+  const all = Buffer.alloc(piece * 2 + 5000, 1);
+  const places = [0, 3000, piece - 3, piece * 2 - 1, all.length - 6];
+  for (const at of places) all.write('NeeDle', at);
+  all.write('wide', piece + 501, 'utf16le');
+  writeFileSync(file, all);
+  const find = (text, from, back = false, how = {}) => findBytes(file, { needles: needlesFor(text, how), from, back });
+  for (const [i, at] of places.entries()) {
+    assert.deepEqual(await find('needle', at), { at, length: 6 });
+    assert.deepEqual(await find('needle', at + 1), i < 4 ? { at: places[i + 1], length: 6 } : { at: 0, length: 6, wrapped: true });
+    assert.deepEqual(await find('needle', at, true), i ? { at: places[i - 1], length: 6 } : { at: places[4], length: 6, wrapped: true });
+  }
+  assert.deepEqual(await find('needle', 0, false, { matchCase: true }), { none: true });
+  assert.deepEqual(await find('NeeDle', 1, false, { matchCase: true }), { at: 3000, length: 6 });
+  assert.deepEqual(await find('WIDE', 0), { at: piece + 501, length: 8 });
+  assert.deepEqual(await find('4e 65 65', 1, false, { hex: true }), { at: 3000, length: 3 });
+  assert.deepEqual(await findBytes(file, { needles: needlesFor('absent'), from: 0 }, () => true), { cancelled: true });
+
+  const read = await readBytes(file, all.length - 6, 100);
+  assert.deepEqual([read.bytes.toString(), read.size], ['NeeDle', all.length]);
+  assert.equal((await readBytes(file, all.length + 10, 100)).bytes.length, 0);
+  writeFileSync(file, '');
+  assert.deepEqual(await find('x', 0), { none: true });
+  rmSync(dir, { recursive: true });
+});
+
+test('reading what is typed for bytes and positions', () => {
+  assert.equal(hexText(parseBytes('4D 5a')), '4D 5A');
+  assert.equal(hexText(parseBytes(' 0x4D, 0x5A ')), '4D 5A');
+  assert.equal(hexText(parseBytes('4d5a00')), '4D 5A 00');
+  for (const wrong of ['', '4', '4D 5', 'xy', '4D-5A']) assert.equal(parseBytes(wrong), null, wrong);
+  assert.deepEqual(['1,234', '0x4D2', '4d2', '99999', '-3', '', 'zz'].map((t) => parsePosition(t, 5000)), [1234, 1234, 1234, 4999, null, null, null]);
+  assert.equal(parsePosition('0', 0), null);
+  assert.equal(plainText(Buffer.from('H\0i\0', 'latin1')), 'Hi');
+  // Half of a Chinese character can look like a capital letter, which must not be changed.
+  assert.deepEqual(needlesFor('\u4142').map((n) => n.fold), [true, false]);
+});
+
+test('kinds of files are recognised by their first bytes', () => {
+  const kind = (text, name) => kindOf(Buffer.from(text, 'latin1'), name);
+  assert.equal(kind('\x89PNG\r\n\x1a\n\0\0'), 'PNG picture');
+  assert.equal(kind('RIFF\0\0\0\0WEBPVP8 '), 'WebP picture');
+  assert.equal(kind('MZ\x90\0\x03\0'), 'Windows program');
+  assert.equal(kind('MZ is how this text begins'), 'Text');
+  assert.equal(kind('PK\x03\x04\0\0', 'C:\\a.b\\Letter.DOCX'), 'Word document');
+  assert.equal(kind('PK\x03\x04\0\0', 'a.zip'), 'ZIP archive');
+  assert.equal(kind('\0\0\0\x18ftypmp42'), 'MP4 or QuickTime video');
+  assert.equal(kind('hello'), 'Text');
+  assert.equal(kind('\x01\0\x02\0'), 'Unknown kind of file');
+  assert.equal(kind(''), 'Empty file');
+});
+
+test('a file that is not text can be opened as text, with a warning if saving would change it', async () => {
+  const dir = mkdtempSync(path.join(tmpdir(), 'astext-'));
+  const file = path.join(dir, 'x.log');
+  const as = async (content, options) => { writeFileSync(file, content); return readText(file, options); };
+  assert.equal((await as('a\0b\n')).binary, true);
+  assert.equal((await as('a\0b\n')).text, undefined);
+  const log = await as('a\0b\nc\n', { asText: true });
+  assert.deepEqual([log.text, log.binary, log.damaged], ['a\0b\nc\n', true, false]);
+  assert.equal((await as('a\0b\r\nc\n', { asText: true })).damaged, true);
+  assert.equal((await as(Buffer.from([0, 0x81, 0xff]), { asText: true })).damaged, true);
+  rmSync(dir, { recursive: true });
 });

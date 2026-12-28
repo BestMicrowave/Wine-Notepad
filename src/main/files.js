@@ -2,21 +2,28 @@
 import { lstat, mkdir, open, readFile, rename, stat, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { setTimeout as wait } from 'node:timers/promises';
+import { readBytes } from './bytes.js';
 import { canEncode, decode, detect, encode, ENCODINGS, isBinary, isLossless } from './encoding.js';
 import { endOf } from './tail.js';
 
 const MAX_OPEN = 64 * 1024 * 1024;
 
 // force: decode with exactly this encoding. hint: the encoding it had last time.
-export async function readText(file, { force, hint } = {}) {
+// asText: also if it doesn't look like text.
+export async function readText(file, { force, hint, asText } = {}) {
   const info = await stat(file);
   if (info.isDirectory()) throw Object.assign(new Error('Is a folder'), { code: 'EISDIR' });
-  if (info.size > MAX_OPEN) return { error: 'It is larger than 64 MB, which is more than this editor can handle.' };
-  const buf = await readFile(file);
+  const large = info.size > MAX_OPEN;
+  const buf = large ? (await readBytes(file, 0, 8000)).bytes : await readFile(file);
   const forced = force && ENCODINGS[force] ? force : null;
-  if (!forced && isBinary(buf)) return { error: 'It is a binary file, not text.' };
+  const binary = isBinary(buf);
+  if (!forced && !asText && binary) return { error: 'It is a binary file, not text.', binary };
+  if (large) return { error: 'It is larger than 64 MB, which is the most this editor can open for editing.', large };
   const encoding = forced || detect(buf, hint);
-  return { text: decode(buf, encoding), encoding, mtime: info.mtimeMs, damaged: !isLossless(buf, encoding), size: buf.length, end: endOf(buf) };
+  const text = decode(buf, encoding);
+  // The editor gives every line the same ending, which would change a file that isn't text.
+  const damaged = !isLossless(buf, encoding) || (binary && new Set(text.match(/\r\n|\r|\n/g)).size > 1);
+  return { text, encoding, binary, damaged, mtime: info.mtimeMs, size: buf.length, end: endOf(buf) };
 }
 
 // before: what the file held until now, as { buf, time }, or null for a new file.

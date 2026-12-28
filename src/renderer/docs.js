@@ -1,5 +1,6 @@
 // Open documents: loading, saving, backups, and changes made by other programs.
 import * as monaco from 'monaco-editor';
+import { BLOCK } from '../shared/bytes.js';
 import { makePaths } from '../shared/paths.js';
 import { inCommon } from '../shared/text-tools.js';
 import { ask, say } from './ui.js';
@@ -13,7 +14,7 @@ export const env = { notesDir: '', settings: null };
 export const { pathKey, samePath, baseName, dirName, join, within, relative } = makePaths(api.platform === 'win32');
 export const isNote = (doc) => within(doc.path, env.notesDir);
 // Notes always save themselves, and other files do while Auto save is on.
-export const savesItself = (doc) => !!doc.path && (isNote(doc) || env.settings.autoSave) && !(doc.conflict || doc.missing || doc.damaged || doc.unsaved);
+export const savesItself = (doc) => !!doc.path && !doc.hex && (isNote(doc) || env.settings.autoSave) && !(doc.conflict || doc.missing || doc.damaged || doc.unsaved);
 
 const EXTRA = {
   toml: 'ini', cfg: 'ini', conf: 'ini', env: 'ini', reg: 'ini', editorconfig: 'ini', log: 'plaintext', txt: 'plaintext',
@@ -31,7 +32,7 @@ export function languageFor(path) {
 }
 
 export function title(doc) {
-  if (doc.path && !isNote(doc)) return baseName(doc.path);
+  if (doc.hex || (doc.path && !isNote(doc))) return baseName(doc.path);
   const model = doc.model;
   for (let i = 1; i <= Math.min(model.getLineCount(), 20); i++) {
     const line = model.getLineContent(i).slice(0, 200).replace(/^#+\s*/, '').trim();
@@ -41,10 +42,11 @@ export function title(doc) {
 }
 
 const isEdited = (doc) => doc.model.getAlternativeVersionId() !== doc.savedVersion;
-export const isDirty = (doc) => (doc.path ? doc.missing || isEdited(doc) : doc.model.getValueLength() > 0);
+export const isDirty = (doc) => !doc.hex && (doc.path ? doc.missing || isEdited(doc) : doc.model.getValueLength() > 0);
 // A note that was started and left empty never reaches the disk.
 const isBlankNote = (doc) => isNote(doc) && doc.mtime === 0 && !doc.model.getValueLength();
-export const findPath = (path) => docs.find((d) => samePath(d.path, path));
+export const findPath = (path) => docs.find((d) => !d.hex && samePath(d.path, path));
+const findHex = (path) => docs.find((d) => d.hex && samePath(d.path, path));
 
 function build({ id = crypto.randomUUID(), path = null, text = '', encoding = 'utf8', mtime = 0, language, eol, damaged = false, size, end, pinned = false }) {
   const model = monaco.editor.createModel(text, language || languageFor(path));
@@ -64,6 +66,11 @@ function build({ id = crypto.randomUUID(), path = null, text = '', encoding = 'u
   };
   model.onDidChangeContent(() => { scheduleBackup(doc); saveLater(doc); hooks.changed(doc); });
   return doc;
+}
+
+// A tab that shows a file as bytes. Its text stays empty, and the same file can be open as text beside it.
+function buildHex({ id, path, pinned, bytes, size, mtime }) {
+  return Object.assign(build({ id, path, pinned, mtime, language: 'plaintext' }), { hex: { size, blocks: new Map([[0, bytes]]) } });
 }
 
 // Puts other text in a tab, as one step that can be undone. The cursor and the view stay
@@ -102,23 +109,37 @@ export function addUntitled(options = {}) {
 }
 
 const opening = new Map();
-export function openPath(path) {
-  const existing = findPath(path);
-  if (existing) return Promise.resolve(existing);
-  const key = pathKey(path);
-  if (!opening.has(key)) {
-    opening.set(key, (async () => {
-      const file = await api.read(path);
-      if (file.error) {
-        await ask({ title: `Can't open ${baseName(path)}`, text: file.error });
-        return null;
-      }
-      const doc = build({ path, ...file });
-      docs.push(doc);
-      return doc;
-    })().finally(() => opening.delete(key)));
-  }
+// Runs one opening of a file at a time, so pressing twice can't open it twice.
+function once(key, run) {
+  if (!opening.has(key)) opening.set(key, run().finally(() => opening.delete(key)));
   return opening.get(key);
+}
+const cantOpen = async (path, text) => { await ask({ title: `Can't open ${baseName(path)}`, text }); return null; };
+
+// asText: open it as text even if it isn't. Otherwise such a file opens as bytes.
+export async function openPath(path, { asText = false } = {}) {
+  return findPath(path) || once(pathKey(path), async () => {
+    const file = await api.read(path, { asText });
+    if (file.binary && !asText) return openHex(path);
+    if (file.large) {
+      const pick = await ask({ title: `${baseName(path)} is too large to open as text`, text: `${file.error}\nThe hex view can show and search a file of any size.`, buttons: ['Open in the hex view', 'Cancel'] });
+      return pick === 0 ? openHex(path) : null;
+    }
+    if (file.error) return cantOpen(path, file.error);
+    const doc = build({ path, ...file });
+    if (file.binary) doc.readAs = file.encoding; // or it would come back as bytes
+    docs.push(doc);
+    return doc;
+  });
+}
+export async function openHex(path) {
+  return findHex(path) || once(`hex ${pathKey(path)}`, async () => {
+    const start = await api.readBytes(path, 0, BLOCK);
+    if (start.error) return cantOpen(path, start.error);
+    const doc = buildHex({ path, ...start });
+    docs.push(doc);
+    return doc;
+  });
 }
 
 // How the file is written from its next save on.
@@ -138,7 +159,7 @@ export function setPath(doc, path) {
 // Text for a tab that is about to be discarded, so Reopen closed tab can bring it back.
 function remember(doc, asText = false) {
   const { pinned } = doc;
-  if (!asText && doc.path && doc.mtime) closed.push({ path: doc.path, pinned });
+  if (!asText && doc.path && doc.mtime) closed.push({ path: doc.path, pinned, hex: !!doc.hex });
   else if (doc.model.getValueLength()) closed.push({ pinned, text: doc.model.getValue(), language: doc.languageSet ? doc.model.getLanguageId() : undefined });
   if (closed.length > 30) closed.shift();
 }
@@ -203,7 +224,7 @@ async function write(doc, { as = false, quiet = false }) {
   if (quiet && (!doc.path || !isDirty(doc) || doc.conflict || doc.missing || doc.damaged)) return false;
   const path = doc.path && !as ? doc.path : await pickPath(doc);
   if (!path) return false;
-  const other = docs.find((d) => d !== doc && samePath(d.path, path));
+  const other = docs.find((d) => d !== doc && !d.hex && samePath(d.path, path));
   if (!(await mayReplace(doc, path, other, quiet))) return false;
 
   doc.busy = true;
@@ -430,7 +451,19 @@ export async function checkDisk() {
   } finally { checking = false; }
 }
 
+// Bytes that were read before another program changed the file are read again.
+async function compareBytes(doc, time) {
+  const gone = time === null;
+  if (gone === doc.missing && (gone || time === doc.mtime)) return;
+  const start = gone ? null : await api.readBytes(doc.path, 0, BLOCK);
+  if (start?.error) return;
+  doc.missing = gone;
+  if (start) { doc.mtime = start.mtime; doc.hex = { size: start.size, blocks: new Map([[0, start.bytes]]) }; }
+  hooks.changed(doc, true);
+}
+
 async function compare(doc, time) {
+  if (doc.hex) return compareBytes(doc, time);
   const gone = time === null;
   if (gone !== doc.missing) {
     doc.missing = gone;
@@ -454,7 +487,7 @@ export function setBookmarks(doc, lines) {
   })));
 }
 
-export const describeDoc = (doc) => ({
+export const describeDoc = (doc) => (doc.hex ? { id: doc.id, path: doc.path, hex: true, views: doc.views, pinned: doc.pinned } : {
   id: doc.id, path: doc.path, mtime: doc.mtime, conflict: doc.conflict,
   encoding: doc.encoding, diskEncoding: doc.diskEncoding, readAs: doc.readAs,
   language: doc.languageSet ? doc.model.getLanguageId() : undefined, eol: doc.model.getEOL() === '\r\n' ? 'CRLF' : 'LF',
@@ -463,7 +496,7 @@ export const describeDoc = (doc) => ({
 
 // Reads every tab's file at once, so one slow drive doesn't hold up the rest.
 export async function restore(tabs, backups) {
-  const files = await Promise.all(tabs.map((tab) => tab.path && api.read(tab.path, { force: tab.readAs, hint: tab.diskEncoding || tab.encoding })));
+  const files = await Promise.all(tabs.map((tab) => tab.path && (tab.hex ? api.readBytes(tab.path, 0, BLOCK) : api.read(tab.path, { force: tab.readAs, hint: tab.diskEncoding || tab.encoding }))));
   const lost = [];
   tabs.forEach((tab, i) => {
     const doc = restoreTab(tab, files[i], backups[tab.id]);
@@ -473,6 +506,7 @@ export async function restore(tabs, backups) {
 }
 
 function restoreTab(tab, file, backupText) {
+  if (tab.hex) return file.error ? null : Object.assign(buildHex({ ...tab, ...file }), { views: tab.views || [null, null] });
   const unsaved = backupText !== undefined;
   let doc;
   if (!tab.path) doc = build({ ...tab, text: backupText ?? '' });

@@ -6,7 +6,7 @@ import { SHOW_FILE } from './system.js';
 
 const api = window.api;
 const { docs } = D;
-let app; // { current, other, show, open, newFile, focusEditor, changed, compareTabs, keysFor }
+let app; // { current, other, show, open, openHex, newFile, focusEditor, changed, compareTabs, keysFor }
 
 export function initTabs(options) {
   app = options;
@@ -40,7 +40,7 @@ export function drawTabs() {
       ondragleave: (e) => e.currentTarget.classList.remove('drop'),
       ondrop: (e) => { if (dragged) { e.preventDefault(); e.stopPropagation(); moveTab(dragged, doc); } },
       ondragend: () => { dragged = null; tabsKey = ''; drawTabs(); },
-    }, el('span', { class: 'name' }, name),
+    }, el('span', { class: 'name' }, name), doc.hex && el('span', { class: 'kind' }, 'hex'),
     pinned ? el('button', { class: 'pin', 'aria-label': `Unpin ${name}`, title: 'Unpin', tabIndex: -1, onclick: () => pin(doc) }, pinIcon())
       : el('button', { class: 'close', 'aria-label': `Close ${name}`, tabIndex: -1, onclick: () => D.close(doc) }, '×'));
   }));
@@ -81,10 +81,12 @@ const tabMenu = (doc) => [
   { label: 'Close other tabs', run: () => closeAll(docs.filter((d) => d !== doc)) },
   { label: 'Close tabs to the right', run: () => closeAll(docs.slice(docs.indexOf(doc) + 1)) },
   { label: doc.pinned ? 'Unpin tab' : 'Pin tab', run: () => pin(doc) },
-  null,
-  ...(app.current() && doc !== app.current() ? [{ label: 'Compare with the current tab', run: () => app.compareTabs(doc) }] : []),
-  { label: 'Save', run: () => D.save(doc) },
-  { label: 'Save as…', run: () => D.save(doc, { as: true }) },
+  ...(doc.hex ? [] : [
+    null,
+    ...(app.current() && !app.current().hex && doc !== app.current() ? [{ label: 'Compare with the current tab', run: () => app.compareTabs(doc) }] : []),
+    { label: 'Save', run: () => D.save(doc) },
+    { label: 'Save as…', run: () => D.save(doc, { as: true }) },
+  ]),
   ...(doc.path && doc.mtime ? [
     null,
     ...(D.isNote(doc) ? [] : [{ label: 'Rename…', run: () => renamePath(doc.path) }]),
@@ -97,7 +99,7 @@ export async function reopenClosed() {
   const last = D.closed.pop();
   if (!last) return say('No closed tabs to reopen.');
   if (!last.path) app.show(D.addUntitled(last));
-  else { const doc = await app.open(last.path); if (doc) doc.pinned = !!last.pinned; }
+  else { const doc = await (last.hex ? app.openHex : app.open)(last.path); if (doc) doc.pinned = !!last.pinned; }
   pinnedFirst();
 }
 export function step(by) {

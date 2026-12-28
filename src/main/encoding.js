@@ -1,5 +1,6 @@
 import { isUtf8 } from 'node:buffer';
 import iconv from 'iconv-lite';
+import { looksBinary } from '../shared/bytes.js';
 
 // id -> [iconv name, byte order mark]
 export const ENCODINGS = {
@@ -24,10 +25,7 @@ function withoutMark(buf, id) {
   return bom.length && startsWith(buf, bom) ? buf.subarray(bom.length) : buf;
 }
 
-export function isBinary(buf) {
-  if (startsWith(buf, [0xff, 0xfe]) || startsWith(buf, [0xfe, 0xff])) return false;
-  return buf.subarray(0, 8000).includes(0);
-}
+export const isBinary = looksBinary;
 
 // hint: the encoding this file had before, for the old ones that can't be told apart.
 export function detect(buf, hint) {
