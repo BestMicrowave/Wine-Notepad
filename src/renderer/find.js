@@ -1,5 +1,6 @@
 // The "Find in files" panel.
 import { $, ask, el, say } from './ui.js';
+import { hidePanel } from './panel.js';
 import { baseName, docs, env, findPath, relative, replaceContent, title, within } from './docs.js';
 import { buildRegex, globFilter, replaceText, searchText } from '../shared/text-search.js';
 
@@ -28,7 +29,7 @@ export function initFind(a) {
   $('s-scope').onclick = () => { tabsOnly = !tabsOnly; drawScope(); };
   $('s-go').onclick = run;
   $('s-replace-go').onclick = replaceAll;
-  $('s-close').onclick = closeFind;
+  $('s-close').onclick = () => closeFind();
   $('search').addEventListener('keydown', (e) => {
     if (e.key === 'Escape') closeFind();
     else if (e.key === 'Enter' && e.target.tagName === 'INPUT') run();
@@ -51,6 +52,7 @@ function drawScope() {
 export function openFind(text, inFolder = null) {
   folder = inFolder;
   if (inFolder) tabsOnly = false;
+  hidePanel({ focus: false });
   $('search').hidden = false;
   if (text) $('s-query').value = text;
   $('s-query').focus();
@@ -62,11 +64,12 @@ export async function openFindInNotes(text) {
   const notes = await api.notes();
   if (!notes.error) noteTitles = new Map(notes.map((n) => [n.path, n.title]));
 }
-export function closeFind() {
+export function closeFind({ focus = true } = {}) {
+  if ($('search').hidden) return;
   turn++;
   api.cancelSearch();
   $('search').hidden = true;
-  actions.focusEditor();
+  if (focus) actions.focusEditor();
 }
 
 function drawFile({ path, doc, matches }) {

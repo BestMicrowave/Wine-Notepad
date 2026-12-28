@@ -6,9 +6,12 @@ import * as D from './docs.js';
 import { drawTree, expandedFolders, initSidebar, markActive, setExpanded } from './sidebar.js';
 import { closeAll, cycleTabs, drawTabs, forget, initTabs, lastUsed, pin, reopenClosed, step, use } from './tabs.js';
 import { initPickers, pickEncoding, pickFont, pickIndent, pickLanguage, pickTheme } from './pickers.js';
-import { initFind, openFind, openFindInNotes } from './find.js';
+import { closeFind, initFind, openFind, openFindInNotes } from './find.js';
 import { toggleTask, toHtml } from './markdown.js';
 import { printDocument } from './printing.js';
+import { initPanel, panelShows } from './panel.js';
+import { drawProblems, initProblems, nextProblem, toggleChecking, toggleProblems, watchForErrors } from './problems.js';
+import { drawRunState, initRun, runFile, runWith, stopRun, toggleOutput } from './run.js';
 import { initSpelling, nextMistake, pickSpelling, recheck, spellingOn, watchEditor } from './spelling.js';
 import { bindKeys, idOf, keysOf, useKeys } from './keys.js';
 import { forMac } from './mac-keys.js';
@@ -44,10 +47,6 @@ let menuChanged = () => {};
 
 // ---- editors -----------------------------------------------------------
 
-// Loose files rarely have their project around them, so only report syntax errors.
-const ts = monaco.typescript || monaco.languages.typescript;
-for (const lang of [ts?.javascriptDefaults, ts?.typescriptDefaults]) lang?.setDiagnosticsOptions({ noSemanticValidation: true, noSuggestionDiagnostics: true });
-
 const darkSystem = matchMedia('(prefers-color-scheme: dark)');
 function drawTheme() {
   if (settings.matchWindows) settings.theme = settings.themes[darkSystem.matches ? 'dark' : 'light'];
@@ -64,10 +63,12 @@ const editorOptions = () => ({
   lineNumbers: settings.lineNumbers ? 'on' : 'off',
 });
 const editors = [];
-initSpelling({
-  editors, settings, set, focusEditor: () => focusEditor(), ed: () => ed(),
-  systemLanguage: boot.language, pathOf: (model) => docs.find((d) => d.model === model)?.path,
-}, $('panes'));
+const pathOf = (model) => docs.find((d) => d.model === model)?.path;
+const forEditors = { editors, settings, set, pathOf, current: () => current(), focusEditor: () => focusEditor(), ed: () => ed() };
+initSpelling({ ...forEditors, systemLanguage: boot.language }, $('panes'));
+initPanel({ settings, save: () => api.saveSettings(settings), focusEditor: () => focusEditor(), beforeShow: () => closeFind({ focus: false }), changed: () => { drawProblems(); drawRunState(); } });
+initProblems({ ...forEditors, languageName: (id) => languageName(id) });
+initRun({ ...forEditors, languageName: (id) => languageName(id), openAt: async (path, line, column) => { if (await open(path)) jump(line, column); } });
 const shown = [null, null]; // document in each pane
 let pane = 0;
 let split = false;
@@ -87,6 +88,7 @@ function makeEditor(i) {
   });
   editors[i] = editor;
   watchEditor(editor);
+  watchForErrors(editor);
   watchForMacros(editor);
 }
 makeEditor(0);
@@ -115,6 +117,7 @@ function show(doc, i = pane, { focus = true } = {}) {
 function activated() {
   drawTabs();
   drawStatus();
+  drawProblems();
   drawNotice();
   drawPreview();
   markActive(current()?.path);
@@ -573,6 +576,15 @@ const ownCommands = [
   c('Macro', 'Run to the end of the file', null, runToEnd, { divider: true }),
   c('Macro', 'Save macro…', null, saveMacro),
   c('Macro', 'Rename or delete macros…', null, manageMacros, { divider: true }),
+
+  c('Run', 'Run this file', 'Ctrl+B', () => runFile()),
+  c('Run', 'Run with…', 'Ctrl+Shift+B', runWith),
+  c('Run', 'Stop the program', null, stopRun),
+  c('Run', 'Show output', null, toggleOutput, { on: () => panelShows('output'), divider: true }),
+  c('Run', 'Check for errors', null, toggleChecking, { on: () => settings.checkErrors }),
+  c('Run', 'Next problem', 'F4', () => nextProblem('next')),
+  c('Run', 'Previous problem', 'Shift+F4', () => nextProblem('prev')),
+  c('Run', 'Show problems', null, toggleProblems, { on: () => panelShows('problems') }),
 
   c('Preferences', 'Colour theme…', null, pickTheme),
   c('Preferences', 'Editor font…', null, pickFont),

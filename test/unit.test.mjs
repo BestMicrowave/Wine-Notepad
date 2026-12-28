@@ -6,17 +6,23 @@ import { open } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import nspell from 'nspell';
+import { checkCode, columnOf, readBash, readC, readGo, readLua, readPhp, readPowerShell, readRuby, readRuff } from '../src/main/checkers.js';
 import { decode, detect, encode, isBinary, isLossless } from '../src/main/encoding.js';
 import { readText, renamePath, replaceBytes, retry, writeText } from '../src/main/files.js';
 import { makeHistory } from '../src/main/history.js';
 import { newNotePath } from '../src/main/notes.js';
 import { picturePath } from '../src/main/pictures.js';
+import { findProgram, programEnv } from '../src/main/programs.js';
 import { makeQueue } from '../src/main/queue.js';
+import { makeRunner } from '../src/main/runner.js';
 import { readAdded, wholeCharacters } from '../src/main/tail.js';
 import { keyName } from '../src/renderer/keys.js';
 import { forMac, inSymbols } from '../src/renderer/mac-keys.js';
 import { EXTRA_WORDS } from '../src/shared/extra-words.js';
+import { checkHtml } from '../src/shared/markup.js';
+import { makeConsole, placesIn } from '../src/shared/output.js';
 import { makePaths } from '../src/shared/paths.js';
+import { fillIn, programOf, runKey, usualFor } from '../src/shared/run-commands.js';
 import { codeBlocks, makeSpeller, wordsIn } from '../src/shared/spelling.js';
 import { countWords, fromBase64, inCommon, lineTools, mapLines, toBase64 } from '../src/shared/text-tools.js';
 
@@ -342,4 +348,155 @@ test('following a file reads only what was added, and notices a new file', async
   } finally { rmSync(root, { recursive: true, force: true }); }
   assert.equal(wholeCharacters(Buffer.from('a😀').subarray(0, 4), 'utf8').length, 1);
   assert.equal(wholeCharacters(Buffer.alloc(0), 'utf8').length, 0);
+});
+
+const brief = (list) => list.map((p) => `${p.line}${p.column ? `:${p.column}` : ''} ${p.warning ? 'warning' : 'error'} ${p.message}`);
+test('mistakes in HTML', () => {
+  const said = (text) => brief(checkHtml(text));
+  assert.deepEqual(said('<!doctype html>\n<html><head><title>a & b</title></head><body><ul><li>1<li>2</ul><p>One<p>Two<br><img src=x /></body></html>'), []);
+  assert.deepEqual(said('<div>\n<b>x</div>'), ['2:1 error This <b> isn\'t closed before </div>']);
+  assert.deepEqual(said('<div>\n</span></div>'), ['2:1 error There is no open <span> for this to close']);
+  assert.deepEqual(said('<main><p>x'), ['1:1 error This <main> is never closed']);
+  assert.deepEqual(said('<b><i>x</b></i>'), ['1:4 error This <i> isn\'t closed before </b>'], 'one mistake is told once');
+  assert.deepEqual(said('<p>a<div>b</div></p>'), ['1:17 warning This <p> already ended at <div>, which can\'t be inside it']);
+  assert.deepEqual(said('x <a href="y>z</a>\n'), ['1:3 error This tag never ends. Is a quote or > missing?']);
+  assert.deepEqual(said('<script>if (a < b) x = "</div>"</script><style>a > b {}</style><svg><path d=""/></svg>'), []);
+  assert.deepEqual(said('{% if a %}<div class="a">{% else %}<div>{% endif %}x</div>'), [], 'templates');
+});
+
+test('what the checkers of other languages say', () => {
+  assert.deepEqual(brief(readPhp({ out: '\nParse error: syntax error, unexpected token "echo" in Standard input code on line 3\nErrors parsing Standard input code\n', err: '' })), ['3 error Unexpected token "echo"']);
+  assert.deepEqual(brief(readRuby({ out: '', err: '-:3: syntax error, unexpected local variable or method, expecting \')\'\nputs "hi"\n^~~~\nruby: compile error (SyntaxError)\n' })), ['3 error Unexpected local variable or method, expecting \')\'']);
+  assert.deepEqual(brief(readRuby({ out: '', err: '-:2: warning: assigned but unused variable - unused\nSyntax OK\n' })), ['2 warning Assigned but unused variable - unused']);
+  assert.deepEqual(brief(readRuby({ out: '', err: 'ruby: -:2: syntax errors found (SyntaxError)\n  1 | x = [1, 2\n> 2 | puts x)\n    | ^ unexpected local variable or method; expected a `,` separator\n    |     ^ unexpected local variable\n' })), ['2:1 error Unexpected local variable or method; expected a `,` separator']);
+  assert.deepEqual(brief(readBash({ err: 'bash: line 2: syntax error near unexpected token `fi\'\nbash: line 2: `fi\'\n' })), ['2 error Unexpected \'fi\'']);
+  assert.deepEqual(brief(readBash({ err: 'bash: line 3: syntax error: unexpected end of file\n' })), ['3 error Unexpected end of file']);
+  assert.deepEqual(brief(readGo({ err: '<standard input>:4:1: expected operand, found \'}\'\n<standard input>:5:5: expected \';\', found \'EOF\'\n<standard input>:5:5: expected \'}\', found \'EOF\'\n' })), ['4:1 error Expected operand, found \'}\'', '5:5 error Expected \';\', found \'EOF\'']);
+  assert.deepEqual(brief(readLua({ err: 'luac: stdin:3: \'end\' expected (to close \'if\' at line 2) near <eof>\n' })), ['3 error \'end\' expected (to close \'if\' at line 2) near <eof>']);
+  assert.deepEqual(brief(readC({ err: '<stdin>: In function \'main\':\n<stdin>:4:17: error: \'y\' undeclared (first use in this function)\n<stdin>:4:17: note: each one\n<stdin>:3:6: warning: unused variable \'x\' [-Wunused-variable]\n<stdin>:1:10: fatal error: nope.h: No such file or directory\n' })), ['4:17 error \'y\' undeclared (first use in this function)', '3:6 warning Unused variable \'x\'', '1:10 error nope.h: No such file or directory']);
+  assert.deepEqual(brief(readPowerShell({ out: '2\t16\t2\t17\tMissing closing \')\'.\n1\t12\t1\t13\tMissing closing \'}\'.' })), ['2:16 error Missing closing \')\'.', '1:12 error Missing closing \'}\'.']);
+  const at = (row, column) => ({ row, column });
+  assert.deepEqual(brief(readRuff({ out: JSON.stringify([{ code: 'F401', message: '`os` imported but unused', location: at(1, 8), end_location: at(1, 10) }, { code: 'F821', message: 'Undefined name `y`', location: at(2, 7), end_location: at(2, 8) }]) })), ['1:8 warning "os" imported but unused', '2:7 error Undefined name "y"']);
+  assert.equal(columnOf('é😀x', 8, 'byte') - 1, 'é😀x'.indexOf('x') + 1);
+  assert.equal(columnOf('é😀x', 3), 'é😀x'.indexOf('x') + 1);
+});
+
+test('code is checked with the languages on this computer, and never run', async () => {
+  const cwd = mkdtempSync(path.join(tmpdir(), 'wine-check-'));
+  const trace = path.join(cwd, 'ran');
+  const samples = { // broken code, the line of the mistake, and code that would leave a trace
+    python: ['x = 1\nprint(x\n', 2, `open(${JSON.stringify(trace)}, 'w').close()\n`],
+    php: ['<?php\n$a = 1\necho $a;\n', 3, `<?php touch(${JSON.stringify(trace)});\n`],
+    ruby: ['x = 1\nputs x)\n', 2, `BEGIN { File.write(${JSON.stringify(trace)}, '') }\nputs 1\n`],
+    shell: ['echo a\nfi\n', 2, `#!/bin/bash -x\n: $(touch '${trace}')\ntouch '${trace}'\n`],
+    powershell: ['$a = 1\nif ($a {\n', 2, `New-Item '${trace}'\n`],
+    go: ['package main\n\nfunc main() { x := }\n', 3, 'package main\n'],
+    lua: ['x = 1\nx = = 2\n', 2, `io.open([[${trace}]], 'w')\n`],
+    c: ['int main(void) {\n  return y;\n}\n', 2, 'int main(void) { return 0; }\n'],
+    cpp: ['int main() {\n  return y;\n}\n', 2, 'int main() { return 0; }\n'],
+  };
+  const checked = [];
+  await Promise.all(Object.entries(samples).map(async ([language, [broken, line, fine]]) => {
+    const { problems, missing } = await checkCode({ language, text: broken, file: path.join(cwd, 'x'), cwd });
+    if (missing) return;
+    checked.push(language);
+    assert.ok(problems.some((p) => p.line === line && !p.warning && p.message), `${language}: ${JSON.stringify(problems)}`);
+    assert.deepEqual((await checkCode({ language, text: fine, cwd })).problems.filter((p) => !p.warning), [], language);
+  }));
+  assert.ok(checked.length, 'at least one language is here');
+  assert.equal(existsSync(trace), false, 'nothing ran');
+  rmSync(cwd, { recursive: true });
+});
+
+test('commands that run a file', () => {
+  const file = '/a b/it\'s $x".py';
+  assert.equal(fillIn('python3 {file} -x', { file }), `python3 '/a b/it'\\''s $x".py' -x`);
+  assert.equal(fillIn('sh -c "cat {file}"', { file: '/a b/$x' }), 'sh -c "cat /a b/\\$x"');
+  assert.equal(fillIn('awk \'{print $1}\' {file} {other}', { file: '/a' }), 'awk \'{print $1}\' \'/a\' {other}');
+  assert.equal(fillIn('py {file} "{file}"', { file: 'C:\\a b\\x.py' }, true), 'py "C:\\a b\\x.py" "C:\\a b\\x.py"');
+  assert.equal(programOf('python3 {file}'), 'python3');
+  assert.equal(programOf('g++ {file} -o {out} && {out}'), 'g++');
+  for (const command of ['{file}', '"C:\\My programs\\x.exe" {file}', './x {file}', 'A=1 x']) assert.equal(programOf(command), null, command);
+  assert.equal(runKey('python', 'x.py'), 'python');
+  assert.equal(runKey('plaintext', 'x.ABC'), '.abc');
+  assert.equal(runKey('plaintext', '.env'), null);
+  assert.equal(usualFor('bat', false), null);
+  assert.deepEqual(usualFor('bat', true).commands, ['{file}']);
+});
+
+test('programs are only looked for in full folders of PATH', async () => {
+  const dir = mkdtempSync(path.join(tmpdir(), 'wine-find-'));
+  const name = 'wine-find-me';
+  const file = path.join(dir, process.platform === 'win32' ? `${name}.cmd` : name);
+  writeFileSync(file, '', { mode: 0o755 });
+  const list = (...dirs) => ({ PATH: dirs.join(path.delimiter), SystemRoot: process.env.SystemRoot });
+  assert.equal((await findProgram(name, { env: list(tmpdir(), dir) }))?.toLowerCase(), file.toLowerCase());
+  assert.equal(await findProgram(name, { env: list('.', '', path.relative('.', dir)) }), null);
+  rmSync(dir, { recursive: true });
+  const env = programEnv({ A: '1', B: undefined }, { APPDIR: '/tmp/.mount_x', APPIMAGE: '/x', B: '2', PATH: '/tmp/.mount_x/usr/bin:/usr/bin', LD_LIBRARY_PATH: '/tmp/.mount_x/usr/lib:' });
+  assert.deepEqual(JSON.parse(JSON.stringify(env)), { A: '1', PATH: '/usr/bin' }, 'what the AppImage added stays out');
+});
+
+test('a program gets input, says how it ended, and can be stopped', async () => {
+  const dir = mkdtempSync(path.join(tmpdir(), 'wine run it\'s '));
+  const runner = makeRunner({ temp: dir });
+  const run = async (name, code, commands, { input, stopAt, ...options } = {}) => {
+    const file = path.join(dir, name);
+    writeFileSync(file, code);
+    const { id, missing } = await runner.start(file, commands, options);
+    if (missing) return { missing };
+    if (input) runner.write(id, input);
+    const said = { stdout: '', stderr: '' };
+    for (;;) {
+      const { parts, ended } = await runner.read(id);
+      for (const { kind, text } of parts) said[kind] += text;
+      if (ended) return { ...said, ...ended };
+      if (stopAt && said.stdout.includes(stopAt)) runner.stop(id);
+    }
+  };
+  const node = ['node {file}'];
+  const [hello, stopped, much, missing, typed] = await Promise.all([
+    run('a é.js', 'process.stdin.once("data", (d) => { console.log("hi " + String(d).trim(), process.cwd()); console.error("bad"); process.exit(3); });', node, { input: 'Zoë\n' }),
+    run('b.js', 'const c = require("child_process").spawn(process.execPath, ["-e", "setInterval(() => {}, 1000)"], { stdio: "inherit" }); console.log("child", c.pid, "started"); setInterval(() => {}, 1000);', node, { stopAt: 'started' }),
+    run('c.js', 'for (let i = 0; i < 60000; i++) console.log("line " + i);', node),
+    run('d.js', '', ['no-such-program {file}', 'nor-this-one {file}']),
+    run('e.js', 'console.log(process.argv[2])', ['node {file} "{name}"'], { typed: true }),
+  ]);
+  assert.equal(hello.stdout.trim().normalize(), `hi Zoë ${hello.stdout.includes('/private') ? '/private' : ''}${dir}`);
+  assert.deepEqual([hello.stderr.trim(), hello.code, hello.stopped], ['bad', 3, false]);
+  assert.equal(stopped.stopped, true);
+  const child = Number(stopped.stdout.match(/child (\d+)/)[1]);
+  const lives = () => { try { process.kill(child, 0); return true; } catch { return false; } };
+  for (let i = 0; i < 50 && lives(); i++) await new Promise((r) => setTimeout(r, 100));
+  assert.equal(lives(), false, 'what it started ends too');
+  assert.equal(much.stdout.trim().split(/\r?\n/).at(-1), 'line 59999');
+  assert.deepEqual(missing, { missing: true });
+  assert.equal(typed.stdout.trim(), 'e.js');
+  runner.stopAll();
+  rmSync(dir, { recursive: true, maxRetries: 5 });
+});
+
+test('output reads as it would in a console', () => {
+  const lines = (...pieces) => { const c = makeConsole(); for (const p of pieces) c.write(p, 'stdout'); const { done, line } = c.take(); return [...done, line].map((l) => l.map((p) => p.text).join('')); };
+  assert.deepEqual(lines('a\nb'), ['a', 'b']);
+  assert.deepEqual(lines('a\r', '\nb\r\n'), ['a', 'b', '']);
+  assert.deepEqual(lines('10%\r20%', '\r30%\n'), ['30%', '']);
+  assert.deepEqual(lines('\x1b[31mred\x1b', '[0m and \x1b]0;title\x07plain\x07'), ['red and plain']);
+  assert.deepEqual(lines('abc\b\bX'), ['aX']);
+  assert.deepEqual(lines('x'.repeat(9000)).map((l) => l.length), [4000, 4000, 1000]);
+});
+
+test('places in output', () => {
+  const place = (text) => placesIn(text).map((p) => p.url ?? `${p.path}|${p.line}${p.column ? `|${p.column}` : ''}`).join(' ');
+  assert.equal(place('  File "/a b/x.py", line 12, in <module>'), '/a b/x.py|12');
+  assert.equal(place('  File "C:\\a b\\x.py", line 12'), 'C:\\a b\\x.py|12');
+  assert.equal(place('    at main (/a b/x.js:3:9)'), '/a b/x.js|3|9');
+  assert.equal(place('    at file:///C:/a/x.mjs:3:9'), 'C:/a/x.mjs|3|9');
+  assert.equal(place('    at file:///a%20b/%C3%A9.mjs:3:9'), '/a b/é.mjs|3|9');
+  assert.equal(place('At C:\\my dir\\x.ps1:3 char:5'), 'C:\\my dir\\x.ps1|3|5');
+  assert.equal(place('PHP Fatal error:  Uncaught Error in C:\\my files\\x.php:5'), 'C:\\my files\\x.php|5');
+  assert.equal(place('/a b/x.sh: line 3: foo: command not found'), '/a b/x.sh|3');
+  assert.equal(place('./x.go:3:5: undefined: a'), './x.go|3|5');
+  assert.equal(place('Serving on http://0.0.0.0:8000/. Stop with Ctrl+C'), 'http://0.0.0.0:8000/');
+  assert.equal(place('12:30:45 took 10:20, a 3.5:2 ratio'), '');
 });

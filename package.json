@@ -17,7 +17,7 @@
     "start": "node build.mjs && electron .",
     "lint": "eslint src test build build.mjs",
     "test": "node --test test/unit.test.mjs",
-    "test:app": "install-electron && node build.mjs && node --test test/app.test.mjs test/safety.test.mjs test/everyday.test.mjs test/files.test.mjs test/folders.test.mjs test/macros.test.mjs test/mac.test.mjs",
+    "test:app": "install-electron && node build.mjs && node --test test/app.test.mjs test/safety.test.mjs test/everyday.test.mjs test/files.test.mjs test/folders.test.mjs test/macros.test.mjs test/code.test.mjs test/mac.test.mjs",
     "test:installer": "node --test test/installer.test.mjs",
     "test:linux": "node --test test/linux.test.mjs",
     "dist": "node build.mjs && electron-builder --win --x64 --publish never",
@@ -39,6 +39,8 @@
     "marked": "^18.4.4",
     "monaco-editor": "^0.58.0",
     "nspell": "^2.1.5",
-    "playwright-core": "^1.66.1"
+    "parse5": "^8.1.1",
+    "playwright-core": "^1.66.1",
+    "yaml": "^2.9.1"
   }
 }

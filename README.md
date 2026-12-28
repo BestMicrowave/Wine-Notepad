@@ -43,6 +43,13 @@ After that, Wine Notepad offers new versions itself. To look for one, choose **P
 * Keep the window above others, with **View > Always on top**
 * Print (`Ctrl+Alt+P`)
 
+**For code**
+
+* Errors are underlined as you type, and `F4` goes to the next one. Click the number of errors at the bottom to list them. JavaScript, TypeScript, JSON, CSS, HTML, XML and YAML work right away. Python, PowerShell, PHP, Ruby, Bash, Go, Lua, C and C++ are checked when the language is on your computer.
+* `Ctrl+B` runs the file you're in and shows what it writes, and you can type answers for it. Click a line number in an error to go there. HTML opens in your browser.
+* `Ctrl+Shift+B` runs a file with a command of your own, such as `python {file} --test`, and remembers it for that kind of file
+* A program you run ends when you close the app
+
 **To keep your work safe**
 
 * File history (`Ctrl+Alt+H`) keeps earlier versions of the files you save, up to 10 million characters each, and brings any of them back

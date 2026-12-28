@@ -32,6 +32,7 @@
       </section>
       <div id="empty" hidden></div>
     </div>
+    <div id="panel-resize"></div>
     <section id="search" hidden>
       <div class="search-form">
         <div class="field"><input id="s-query" placeholder="Find in files" spellcheck="false" aria-label="Find in files">
@@ -46,9 +47,19 @@
       <div id="s-status"></div>
       <div id="s-results"></div>
     </section>
+    <section id="panel" aria-label="Problems and output" hidden>
+      <div id="panel-bar">
+        <div role="tablist"><button role="tab" id="tab-problems" aria-controls="problems">Problems</button><button role="tab" id="tab-output" aria-controls="output-box">Output</button></div>
+        <span id="run-state" role="status"></span>
+        <button class="btn" id="run-again">Run again</button><button class="btn" id="run-stop">Stop</button>
+        <button class="icon-btn" id="panel-close" title="Close (Esc)" aria-label="Close panel">×</button>
+      </div>
+      <div id="problems" role="tabpanel" aria-labelledby="tab-problems"></div>
+      <div id="output-box" role="tabpanel" aria-labelledby="tab-output"><div id="output" tabindex="0"></div><input id="run-input" placeholder="Type here to answer the program, then press Enter" spellcheck="false" aria-label="Input for the program" hidden></div>
+    </section>
   </main>
 </div>
-<footer id="status"><span id="st-pos"></span><span id="st-count"></span><span class="grow" id="st-msg" role="status"></span><button id="st-indent"></button><button id="st-eol"></button><button id="st-enc"></button><button id="st-lang"></button></footer>
+<footer id="status"><span id="st-pos"></span><span id="st-count"></span><button id="st-problems" hidden></button><button id="st-run" hidden></button><span class="grow" id="st-msg" role="status"></span><button id="st-indent"></button><button id="st-eol"></button><button id="st-enc"></button><button id="st-lang"></button></footer>
 <dialog id="palette"><input id="p-input" spellcheck="false" aria-label="Search"><div id="p-list" role="listbox"></div></dialog>
 <dialog id="ask"><h2 id="ask-title"></h2><p id="ask-text"></p><input id="ask-input" spellcheck="false" hidden><div id="ask-buttons"></div></dialog>
 <dialog id="keys"><h2>Keyboard shortcuts</h2><input id="keys-filter" placeholder="Find a command or shortcut" spellcheck="false" aria-label="Find a command or shortcut"><div id="keys-list"></div><div id="keys-buttons"><button class="btn" id="keys-reset">Put all back</button><button class="btn primary" id="keys-close">Done</button></div></dialog>

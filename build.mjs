@@ -26,6 +26,7 @@ const results = await Promise.all([
       html: 'monaco-editor/language/html/html.worker.js',
       ts: 'monaco-editor/language/typescript/ts.worker.js',
       spelling: 'src/renderer/spelling-worker.js',
+      checks: 'src/renderer/checks-worker.js',
     },
     outdir: 'dist/renderer/workers',
     format: 'iife',

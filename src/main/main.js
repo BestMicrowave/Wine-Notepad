@@ -5,6 +5,7 @@ import { Worker } from 'node:worker_threads';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import path from 'node:path';
 import { makePaths } from '../shared/paths.js';
+import { checkCode } from './checkers.js';
 import { readText, renamePath, retry, textOf, writeAtomic, writeText } from './files.js';
 import { makeHistory } from './history.js';
 import { drawMacMenu } from './mac-menu.js';
@@ -12,6 +13,7 @@ import { migrate } from './migrate.js';
 import { listNotes, newNotePath } from './notes.js';
 import { picturePath } from './pictures.js';
 import { makeQueue } from './queue.js';
+import { makeRunner } from './runner.js';
 import { readAdded } from './tail.js';
 import { initUpdates } from './updates.js';
 import { walk } from './walk.js';
@@ -44,6 +46,7 @@ protocol.registerSchemesAsPrivileged([
 
 const userFile = (...parts) => path.join(app.getPath('userData'), ...parts);
 const history = makeHistory(userFile('file-history'));
+const runner = makeRunner({ temp: app.getPath('temp') });
 const notesDir = () => process.env.WINE_NOTES_DIR || path.join(app.getPath('documents'), app.getName());
 
 const fromUrl = (url) => { try { return fileURLToPath(url); } catch { return url; } };
@@ -90,7 +93,7 @@ function createWindow() {
   const state = windowState();
   win = new BrowserWindow({
     ...state,
-    minWidth: 560,
+    minWidth: 680,
     minHeight: 360,
     show: false,
     icon: path.join(__dirname, 'icon.png'),
@@ -142,6 +145,8 @@ app.on('second-instance', (_e, argv, cwd) => {
 });
 // How a Mac passes on files opened from Finder, also while the app starts.
 app.on('open-file', (e, file) => { e.preventDefault(); sendPaths([file]); });
+// Programs started from the app end with it.
+app.on('will-quit', runner.stopAll);
 app.on('window-all-closed', async () => {
   searchWorker?.terminate();
   await Promise.all([saves.settled(), history.settled()]);
@@ -331,6 +336,13 @@ handle('window:flushed', () => {
   flushed = true;
   if (afterFlush) afterFlush(); else win.close();
 });
+
+handle('code:check', (job) => checkCode({ ...job, cwd: app.getPath('userData') }));
+handle('run:start', runner.start);
+handle('run:read', runner.read);
+handle('run:write', runner.write);
+handle('run:stop', runner.stop);
+handle('run:browser', async (file) => { const error = await shell.openPath(file); if (error) throw new Error(error); });
 
 const updates = initUpdates({
   app,

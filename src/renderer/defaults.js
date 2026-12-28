@@ -8,6 +8,9 @@ export const SETTINGS = {
   lastFolder: '', // where the Open and Save windows start, or Documents
   keys: {}, // shortcuts the user chose, by command
   macros: [], lastMacro: null,
+  checkErrors: true,
+  run: {}, // commands the user chose, by language
+  panelHeight: 250,
   spelling: null, spellingLanguage: '', words: [], // null and '' follow the language of the system
 };
 
