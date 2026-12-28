@@ -38,6 +38,7 @@ test('saving over a file with unsaved edits in another tab asks, and keeps that 
   assert.ok((await tabs()).includes('a.txt'));
   await key('Control+S'); await answer('Replace it');
   await until(() => read(file('a.txt')) === 'newcomer');
+  await until(async () => (await page.locator('.tab.dirty').count()) === 0); // the file changes first, then the tab closes
   await key('Control+Shift+T');
   await until(async () => /EDITED original/.test(await text()));
   await key('Control+W'); await answer("Don't save");
