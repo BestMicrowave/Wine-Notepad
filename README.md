@@ -14,7 +14,7 @@ Earlier versions were called Sublime Notepad (1.0.0) and Wine (1.1.0). `src/main
 ## Releasing
 
 1. Raise the version with `npm version patch --no-git-tag-version` and push it to `main`.
-2. Push a matching tag, such as `v0.1.3`.
+2. On GitHub, publish a new release with a matching tag, such as `v0.1.3`. Pushing the tag works too.
 
 GitHub then tests the app on Windows, builds the installer and puts it on the releases page.
 Installed copies see it within six hours, or the next time they start, and offer to update.
