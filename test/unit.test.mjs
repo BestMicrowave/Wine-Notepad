@@ -433,7 +433,9 @@ test('programs are only looked for in full folders of PATH', async () => {
   writeFileSync(file, '', { mode: 0o755 });
   const list = (...dirs) => ({ PATH: dirs.join(path.delimiter), SystemRoot: process.env.SystemRoot });
   assert.equal((await findProgram(name, { env: list(tmpdir(), dir) }))?.toLowerCase(), file.toLowerCase());
-  assert.equal(await findProgram(name, { env: list('.', '', path.relative('.', dir)) }), null);
+  const back = process.cwd();
+  process.chdir(dir); // where the program lies
+  try { assert.equal(await findProgram(name, { env: list('.', '', path.join('..', path.basename(dir))) }), null); } finally { process.chdir(back); }
   rmSync(dir, { recursive: true });
   const env = programEnv({ A: '1', B: undefined }, { APPDIR: '/tmp/.mount_x', APPIMAGE: '/x', B: '2', PATH: '/tmp/.mount_x/usr/bin:/usr/bin', LD_LIBRARY_PATH: '/tmp/.mount_x/usr/lib:' });
   assert.deepEqual(JSON.parse(JSON.stringify(env)), { A: '1', PATH: '/usr/bin' }, 'what the AppImage added stays out');
