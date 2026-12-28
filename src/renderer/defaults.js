@@ -3,6 +3,7 @@ export const APP_NAME = 'Wine Notepad';
 export const SETTINGS = {
   theme: 'Harbor', fontSize: 14, fontFamily: '', wrap: false, minimap: true, whitespace: false, lineNumbers: true,
   tabSize: 4, insertSpaces: true, sidebar: true, sideWidth: 230,
+  lastFolder: '', // where the Open and Save windows start, or Documents
   spelling: null, spellingLanguage: '', words: [], // null and '' follow the language of Windows
 };
 

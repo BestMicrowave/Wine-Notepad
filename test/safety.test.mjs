@@ -1,7 +1,7 @@
 // Situations where text could be lost or a file damaged.
 import test, { after, before } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { execFileSync } from 'node:child_process';
 import path from 'node:path';
 import iconv from 'iconv-lite';
@@ -125,6 +125,47 @@ test('a conflict is remembered across restarts', async () => {
   await page.locator('#notice button', { hasText: 'Load that version' }).click();
   await until(async () => /^two/.test(await text()));
   await key('Control+W');
+});
+
+test('asking twice to close a tab asks about it once', async () => {
+  const before = (await tabs()).length;
+  await key('Control+N'); await type('once');
+  await page.evaluate(() => { const tab = document.querySelector('.tab.active .close'); tab.click(); tab.click(); });
+  await answer("Don't save");
+  await until(async () => (await tabs()).length === before);
+  await page.waitForTimeout(200);
+  assert.equal(await page.locator('#ask').isVisible(), false);
+});
+
+test('Save starts in Documents, then in the folder used last, and never in the app\'s own', async () => {
+  const saved = path.join(root, 'saved'); mkdirSync(saved);
+  // Presses Save as and cancels, or picks a file, and returns where the window started.
+  const saveAs = async (pick) => {
+    await app.evaluate(({ dialog }, filePath) => {
+      globalThis.startedAt = null;
+      dialog.showSaveDialog = async (_, options) => { globalThis.startedAt = options.defaultPath; return { filePath }; };
+    }, pick);
+    await key('Control+Shift+S');
+    await until(() => app.evaluate(() => !!globalThis.startedAt));
+    return app.evaluate(() => globalThis.startedAt);
+  };
+  const [documents, own] = await app.evaluate(({ app: a }) => [a.getPath('documents'), process.execPath]);
+  const licence = ['LICENSE', 'LICENSE.electron.txt'].map((f) => path.join(path.dirname(own), f)).find(existsSync);
+  const lastFolder = () => JSON.parse(readFileSync(path.join(root, 'user', 'settings.json'), 'utf8')).lastFolder;
+
+  writeFileSync(file('here.txt'), 'here');
+  await openFile(file('here.txt'));
+  assert.equal(await saveAs(''), file('here.txt'));
+  await key('Control+W');
+  await openFile(licence); // even after opening something there
+  assert.equal(lastFolder(), path.dirname(own)); await key('Control+W');
+  await key('Control+N'); await type('plan');
+  assert.equal(await saveAs(path.join(saved, 'plan.txt')), path.join(documents, 'plan.txt'));
+  await until(() => lastFolder() === saved);
+  await key('Control+N'); await type('second');
+  assert.equal(await saveAs(''), path.join(saved, 'second.txt'));
+  await key('Control+W'); await answer("Don't save");
+  await until(async () => (await active()) === 'plan.txt'); await key('Control+W');
 });
 
 test('searching a folder counts every file, every time', async () => {

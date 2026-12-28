@@ -69,6 +69,7 @@ npm start
 * `npm run lint` checks the code.
 * `npm test` runs the unit tests, and `npm run test:app` drives the real app.
 * `npm run dist` builds the installer into `release/`.
+* `npm run test:installer` installs, updates and uninstalls that build. GitHub runs it, and it isn't meant for a computer where you use the app.
 
 `src/main` reads and writes files, `src/renderer` is the window, and `src/shared` is code that both use. The app is built on [Electron](https://www.electronjs.org) and the [Monaco editor](https://github.com/microsoft/monaco-editor).
 

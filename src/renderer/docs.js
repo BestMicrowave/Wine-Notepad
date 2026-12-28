@@ -174,10 +174,21 @@ async function write(doc, { as = false, quiet = false }) {
   } finally { doc.busy = false; }
 }
 
+// Remembers where the Open and Save windows should start next time.
+export function useFolder(folder) {
+  if (env.settings.lastFolder === folder) return;
+  env.settings.lastFolder = folder;
+  api.saveSettings(env.settings);
+}
+
 async function pickPath(doc) {
   const name = `${title(doc).replace(/[<>:"/\\|?*\x00-\x1f…]/g, '').trim() || 'untitled'}.txt`;
-  const path = await api.saveDialog(doc.path || (env.folder ? join(env.folder, name) : name));
-  return path && !path.error ? path : null;
+  const path = doc.path
+    ? await api.saveDialog(dirName(doc.path), baseName(doc.path))
+    : await api.saveDialog(env.folder || env.settings.lastFolder, name);
+  if (!path || path.error) return null;
+  useFolder(dirName(path));
+  return path;
 }
 
 // Asks before a save would destroy text that isn't in this tab.
@@ -258,7 +269,13 @@ export function remove(doc) {
   doc.model.dispose();
 }
 
-export async function close(doc) {
+const closing = new Map();
+// Pressing Ctrl+W again while a tab is closing must not ask about it twice.
+export function close(doc) {
+  if (!closing.has(doc)) closing.set(doc, closeTab(doc).finally(() => closing.delete(doc)));
+  return closing.get(doc);
+}
+async function closeTab(doc) {
   if (isNote(doc) && !isBlankNote(doc)) await save(doc, { quiet: true });
   if (!docs.includes(doc)) return true;
   if (isDirty(doc) && !isBlankNote(doc)) {

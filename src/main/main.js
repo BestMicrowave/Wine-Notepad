@@ -4,6 +4,7 @@ import { existsSync, readFileSync, statSync, watch } from 'node:fs';
 import { Worker } from 'node:worker_threads';
 import { pathToFileURL } from 'node:url';
 import path from 'node:path';
+import { makePaths } from '../shared/paths.js';
 import { decode, detect } from './encoding.js';
 import { readText, writeText } from './files.js';
 import { migrate } from './migrate.js';
@@ -201,10 +202,18 @@ handle('backup:delete', async (id) => {
   await rm(backupFile(id), { force: true });
 });
 
-handle('dialog:open', async () => (await dialog.showOpenDialog(win, { properties: ['openFile', 'multiSelections'] })).filePaths);
-handle('dialog:folder', async () => (await dialog.showOpenDialog(win, { properties: ['openDirectory'] })).filePaths[0]);
-handle('dialog:save', async (defaultPath) => (await dialog.showSaveDialog(win, {
-  defaultPath,
+// These windows start in the folder asked for, or Documents. With no folder, Windows can
+// offer the app's own, which is where the app runs from and no place for documents.
+async function startIn(folder) {
+  const { within } = makePaths(process.platform === 'win32');
+  const wanted = folder && path.join(folder, path.sep); // D: alone means something else to Windows
+  const usable = wanted && !within(wanted, path.dirname(process.execPath)) && await stat(wanted).then((s) => s.isDirectory(), () => false);
+  return usable ? wanted : app.getPath('documents');
+}
+handle('dialog:open', async (folder) => (await dialog.showOpenDialog(win, { defaultPath: await startIn(folder), properties: ['openFile', 'multiSelections'] })).filePaths);
+handle('dialog:folder', async (folder) => (await dialog.showOpenDialog(win, { defaultPath: await startIn(folder), properties: ['openDirectory'] })).filePaths[0]);
+handle('dialog:save', async (folder, name) => (await dialog.showSaveDialog(win, {
+  defaultPath: path.join(await startIn(folder), name),
   filters: [{ name: 'All files', extensions: ['*'] }, { name: 'Text', extensions: ['txt'] }, { name: 'Markdown', extensions: ['md'] }],
 })).filePath);
 

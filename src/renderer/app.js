@@ -538,7 +538,7 @@ const editorOnly = { inEditor: true };
 const commands = [
   c('File', 'New file', 'Ctrl+N', newFile),
   c('File', 'New note', 'Ctrl+Alt+N', newNote),
-  c('File', 'Open file…', 'Ctrl+O', async () => { const list = await api.openDialog(); if (!list.error) openMany(list.map((path) => ({ path }))); }),
+  c('File', 'Open file…', 'Ctrl+O', openFiles),
   c('File', 'Open note…', 'Ctrl+Alt+O', openNote),
   c('File', 'Open folder…', 'Ctrl+Shift+O', () => openFolder()),
   c('File', 'Close folder', null, () => setFolder(null), { divider: true }),
@@ -646,7 +646,13 @@ async function makeDefault() {
   });
   if (go === 0) api.defaultApps();
 }
-async function openFolder() { const path = await api.folderDialog(); if (path && !path.error) showFolder(path); }
+async function openFiles() {
+  const list = await api.openDialog(settings.lastFolder);
+  if (list.error || !list.length) return;
+  D.useFolder(D.dirName(list[0]));
+  openMany(list.map((path) => ({ path })));
+}
+async function openFolder() { const path = await api.folderDialog(settings.lastFolder); if (path && !path.error) showFolder(path); }
 
 initMenubar(commands, focusEditor);
 bindKeys(commands, editorFocused, say);

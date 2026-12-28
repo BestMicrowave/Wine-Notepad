@@ -35,9 +35,25 @@ jobs:
           path: ${{ runner.temp }}/screenshots
           if-no-files-found: ignore
 
+  installer:
+    runs-on: windows-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      - run: npm run dist
+      - run: curl.exe -fsSL -o old-setup.exe https://github.com/BestMicrowave/Wine-Notepad/releases/download/v0.1.5/Wine-Notepad-Setup-0.1.5.exe
+      - run: npm run test:installer
+        env:
+          OLD_SETUP: ${{ github.workspace }}\old-setup.exe
+
   release:
     if: github.event_name == 'release'
-    needs: test
+    needs: [test, installer]
     runs-on: windows-latest
     timeout-minutes: 30
     permissions:

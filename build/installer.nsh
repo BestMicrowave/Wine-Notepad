@@ -1,3 +1,44 @@
+; Documents saved in the app's folder must outlive the app. RemoveAppFiles deletes the files
+; that were installed, and then each folder only if it is empty.
+!include "app-files.nsh"
+
+!macro customRemoveFiles
+  SetOutPath $TEMP ; a folder in use can't be removed
+  ClearErrors
+  Delete "$INSTDIR\${APP_EXECUTABLE_FILENAME}"
+  ${if} ${Errors} ; still running, so nothing is removed
+    Abort "$(appCannotBeClosed)"
+  ${endIf}
+  !insertmacro RemoveAppFiles "$INSTDIR"
+  ${ifNot} ${isUpdated}
+  ${andIf} ${FileExists} "$INSTDIR\*.*"
+    MessageBox MB_OK|MB_ICONINFORMATION "Files that aren't part of ${PRODUCT_NAME} are still in $INSTDIR." /SD IDOK
+  ${endIf}
+!macroend
+
+; Up to 0.1.5, uninstalling deleted the whole folder, and an update starts by uninstalling.
+; Without this entry the update skips that, and installs over the old files instead.
+!macro SkipOldUninstaller ROOT
+  ReadRegStr $R0 ${ROOT} "${INSTALL_REGISTRY_KEY}" "KeepsDocuments"
+  ${if} $R0 == ""
+    ReadRegStr $R0 ${ROOT} "${INSTALL_REGISTRY_KEY}" "InstallLocation"
+    ${if} $R0 != ""
+      StrCpy $oldFolder $R0
+      DeleteRegValue ${ROOT} "${UNINSTALL_REGISTRY_KEY}" "UninstallString"
+    ${endIf}
+  ${endIf}
+!macroend
+
+!macro customHeader
+  !ifndef BUILD_UNINSTALLER
+    Var oldFolder
+    Section "-Keep documents" ; runs before the section that installs
+      !insertmacro SkipOldUninstaller HKLM
+      !insertmacro SkipOldUninstaller HKCU
+    SectionEnd
+  !endif
+!macroend
+
 ; Adds "Edit with Wine Notepad" to the right-click menu for files and folders.
 !macro AddMenuEntry CLASS LABEL
   WriteRegStr HKCU "Software\Classes\${CLASS}\shell\WineNotepad" "" "${LABEL}"
@@ -21,6 +62,11 @@
 !macroend
 
 !macro customInstall
+  WriteRegStr SHELL_CONTEXT "${INSTALL_REGISTRY_KEY}" "KeepsDocuments" "1"
+  ${if} $oldFolder != ""
+  ${andIf} $oldFolder != $INSTDIR
+    !insertmacro RemoveAppFiles "$oldFolder"
+  ${endIf}
   !insertmacro AddMenuEntry "*" "Edit with Wine Notepad"
   !insertmacro AddMenuEntry "Directory" "Open in Wine Notepad"
   WriteRegStr HKCU "Software\Classes\WineNotepad.Text" "" "Text Document"
