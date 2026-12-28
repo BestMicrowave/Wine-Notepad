@@ -8,6 +8,13 @@ export function buildRegex({ query, regex, caseSensitive, wholeWord }) {
   return new RegExp(source, `g${caseSensitive ? '' : 'i'}${wholeWord ? 'u' : ''}`);
 }
 
+// A quick look at the whole text, which rules most files out. A pattern can depend on where
+// a line ends, so it always needs the full search.
+export function mayMatch(text, re, { regex }) {
+  re.lastIndex = 0;
+  return regex || re.test(text);
+}
+
 export function searchText(text, re, limit = Infinity) {
   const out = [];
   const lines = text.split(/\r\n|\r|\n/);

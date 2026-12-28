@@ -182,4 +182,4 @@ test('shortcuts can be changed, with a warning when they are taken', async () =>
   await becomes('two');
 });
 
-test('no errors in the window', () => assert.deepEqual(app.errors, []));
+test('no errors in the window', async () => assert.deepEqual(await app.problems(), []));

@@ -142,7 +142,7 @@ test('UK spelling, and turning it off', async () => {
   await settle(['teh']);
   await command('Tools: Check spelling');
   await settle([]);
-  assert.equal(JSON.parse(readFileSync(path.join(root, 'user', 'settings.json'), 'utf8')).spelling, false);
+  await until(() => JSON.parse(readFileSync(path.join(root, 'user', 'settings.json'), 'utf8')).spelling === false);
   await command('Tools: Check spelling');
   await settle(['teh']);
 });
@@ -157,4 +157,4 @@ test('code is not spell checked, and a word being typed is left alone', async ()
   await settle(['wrold']);
 });
 
-test('no errors in the window', () => assert.deepEqual(app.errors, []));
+test('no errors in the window', async () => assert.deepEqual(await app.problems(), []));

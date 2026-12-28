@@ -3,7 +3,8 @@
 // OLD_SETUP: that was the last version to delete its whole folder.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { execFileSync } from 'node:child_process';
+import { execFileSync, spawn } from 'node:child_process';
+import { once } from 'node:events';
 import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 
@@ -38,14 +39,14 @@ const version = () => {
   const [key] = /^HKEY.*$/m.exec(reg(KEY, '/s', '/f', 'Wine Notepad', '/d'));
   return /DisplayVersion\s+REG_SZ\s+(\S+)/.exec(reg(key))[1];
 };
-const wait = async (done) => {
+const wait = async (dir, done) => {
   for (let i = 0; i < 300 && !done(); i++) await new Promise((r) => setTimeout(r, 100));
-  assert.ok(done(), `timed out: ${done}`);
+  assert.ok(done(), `timed out: ${done}. Still there: ${existsSync(dir) ? files(dir).join(', ') : 'nothing'}`);
 };
 // The uninstaller carries on from a copy of itself, so its own end says nothing.
 const uninstall = async (dir) => {
   execFileSync(path.join(dir, 'Uninstall Wine Notepad.exe'), ['/currentuser', '/S']);
-  await wait(() => !existsSync(path.join(dir, 'Uninstall Wine Notepad.exe')));
+  await wait(dir, () => !existsSync(path.join(dir, 'Uninstall Wine Notepad.exe')));
 };
 const installed = (dir) => existsSync(path.join(dir, 'Wine Notepad.exe')) && existsSync(path.join(dir, 'resources', 'app.asar'));
 
@@ -68,7 +69,7 @@ test('so does updating again', () => {
 
 test('uninstalling leaves the documents and nothing else', async () => {
   await uninstall(home);
-  await wait(() => files(home).length === 3);
+  await wait(home, () => files(home).length === 3);
   assert.deepEqual(files(home), Object.keys(documents).sort());
   check(home);
   rmSync(home, { recursive: true });
@@ -83,5 +84,13 @@ test('moving from 0.1.5 to another folder keeps them too', async () => {
   check(home);
   rmSync(home, { recursive: true });
   await uninstall(moved);
-  await wait(() => !existsSync(moved));
+  await wait(moved, () => !existsSync(moved));
+});
+
+test('uninstalling waits for a file that another program holds for a moment', async () => {
+  install(SETUP, `/D=${moved}`);
+  const holder = spawn('powershell', ['-NoProfile', '-Command', `$f = [IO.File]::Open('${path.join(moved, 'Wine Notepad.exe')}', 'Open', 'Read', 'None'); 'held'; Start-Sleep 4; $f.Close()`]);
+  await once(holder.stdout, 'data');
+  await uninstall(moved);
+  await wait(moved, () => !existsSync(moved));
 });

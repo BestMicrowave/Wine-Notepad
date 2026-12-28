@@ -1,7 +1,7 @@
 // Situations where text could be lost or a file damaged.
 import test, { after, before } from 'node:test';
 import assert from 'node:assert/strict';
-import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { execFileSync } from 'node:child_process';
 import path from 'node:path';
 import iconv from 'iconv-lite';
@@ -127,6 +127,30 @@ test('a conflict is remembered across restarts', async () => {
   await key('Control+W');
 });
 
+test('two notes started at the same moment are two files', async () => {
+  const notes = path.join(root, 'notes');
+  const own = (name) => path.join(notes, name);
+  await page.evaluate(() => { for (let i = 0; i < 2; i++) dispatchEvent(new KeyboardEvent('keydown', { key: 'n', code: 'KeyN', ctrlKey: true, altKey: true })); });
+  await until(async () => (await tabs()).filter((t) => t === 'New note').length === 2);
+  await page.locator('.tab', { hasText: 'New note' }).first().click(); await type('milk');
+  await page.locator('.tab', { hasText: 'New note' }).click(); await type('eggs');
+  const saved = () => (existsSync(notes) ? readdirSync(notes).map((name) => read(own(name))).sort().join() : '');
+  await until(() => saved() === 'eggs,milk');
+  await key('Control+W'); await key('Control+W');
+});
+
+test('unsaved text comes back even if the list of tabs is damaged', async () => {
+  await key('Control+N'); await type('precious words');
+  await quit();
+  writeFileSync(path.join(root, 'user', 'session.json'), '\0'.repeat(200)); // what a power cut can leave
+  page = await launch();
+  await page.locator('.tab', { hasText: 'precious words' }).click(); // the order of the tabs is lost
+  await until(async () => /precious words/.test(await text()));
+  await key('Control+W'); await answer("Don't save");
+  await quit(); page = await launch(); // and stays gone once closed
+  assert.ok(!(await tabs()).includes('precious words'));
+});
+
 test('asking twice to close a tab asks about it once', async () => {
   const before = (await tabs()).length;
   await key('Control+N'); await type('once');
@@ -158,7 +182,7 @@ test('Save starts in Documents, then in the folder used last, and never in the a
   assert.equal(await saveAs(''), file('here.txt'));
   await key('Control+W');
   await openFile(licence); // even after opening something there
-  assert.equal(lastFolder(), path.dirname(own)); await key('Control+W');
+  await until(() => lastFolder() === path.dirname(own)); await key('Control+W');
   await key('Control+N'); await type('plan');
   assert.equal(await saveAs(path.join(saved, 'plan.txt')), path.join(documents, 'plan.txt'));
   await until(() => lastFolder() === saved);
@@ -285,4 +309,4 @@ for (const [name, others] of [['Sublime Notepad', []], ['Wine', ['Sublime Notepa
   });
 }
 
-test('no errors in the window', () => assert.deepEqual(app.errors, []));
+test('no errors in the window', async () => assert.deepEqual(await app.problems(), []));

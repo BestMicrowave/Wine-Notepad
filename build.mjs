@@ -5,12 +5,11 @@ rmSync('dist', { recursive: true, force: true });
 mkdirSync('dist/renderer/spelling', { recursive: true });
 
 const common = { bundle: true, minify: true, legalComments: 'none', logLevel: 'warning', metafile: true };
-const node = { ...common, platform: 'node', format: 'cjs', external: ['electron'] };
+// encoding.js holds the big tables of the old encodings, so the app and its search share one copy.
+const node = { ...common, platform: 'node', format: 'cjs', outdir: 'dist', external: ['electron', './encoding.js'] };
 
 const results = await Promise.all([
-  build({ ...node, entryPoints: ['src/main/main.js'], outfile: 'dist/main.js' }),
-  build({ ...node, entryPoints: ['src/main/search-worker.js'], outfile: 'dist/search-worker.js' }),
-  build({ ...node, entryPoints: ['src/main/preload.js'], outfile: 'dist/preload.js' }),
+  build({ ...node, entryPoints: ['main', 'search-worker', 'preload', 'encoding'].map((name) => `src/main/${name}.js`) }),
   build({
     ...common,
     entryPoints: { app: 'src/renderer/app.js' },

@@ -5,11 +5,11 @@ import assert from 'node:assert/strict';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
-import electronPath from 'electron';
 import { _electron } from 'playwright-core';
 
+// Electron downloads itself when it is first asked for, so a packaged build doesn't ask.
 const packaged = process.env.APP_BIN;
-export const binary = { path: packaged || electronPath, args: packaged ? [] : ['.'] };
+export const binary = packaged ? { path: packaged, args: [] } : { path: (await import('electron')).default, args: ['.'] };
 
 export const mac = process.platform === 'darwin';
 // The tests press the keys used on Windows and Linux. A Mac has Command in place of Ctrl, and these.
@@ -49,7 +49,8 @@ export function makeApp() {
 
   const self = {
     root,
-    errors,
+    // Errors in the window since the first start, and helper processes that crashed since the last.
+    problems: async () => [...errors, ...await app.evaluate(() => globalThis.gone).catch(() => [])],
     get page() { return page; },
     // ownProfile: let the app pick its own data and notes folders, inside env.
     async launch(...args) { return self.start({ args }); },
@@ -60,6 +61,8 @@ export function makeApp() {
         env: { ...process.env, ...(ownProfile ? {} : { WINE_NOTES_DIR: path.join(root, 'notes') }), ...env },
       });
       page = await app.firstWindow();
+      // The graphics or another helper process ending by itself, which the window recovers from without a word.
+      await app.evaluate(({ app: a }) => { globalThis.gone = []; a.on('child-process-gone', (_e, { type, reason }) => { if (reason !== 'clean-exit') globalThis.gone.push(`${type} ${reason}`); }); });
       page.on('pageerror', (e) => errors.push(e.message));
       page.on('console', (m) => { if (m.type() === 'error' && !/inline event handler|404/.test(m.text())) errors.push(m.text()); });
       if (process.env.SLOW) await (await page.context().newCDPSession(page)).send('Emulation.setCPUThrottlingRate', { rate: Number(process.env.SLOW) });

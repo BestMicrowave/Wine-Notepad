@@ -1,11 +1,31 @@
+; A program that is only just closing, or a virus scanner, can hold its file for a moment.
+; Tries for five seconds, and then leaves the error flag set.
+!macro DeleteHeld FILE
+  Push $R9
+  StrCpy $R9 0
+  ${do}
+    ClearErrors
+    Delete "${FILE}"
+    ${ifNot} ${Errors} ; which also clears the flag
+      ${exitDo}
+    ${endIf}
+    ${if} $R9 >= 50
+      SetErrors
+      ${exitDo}
+    ${endIf}
+    Sleep 100
+    IntOp $R9 $R9 + 1
+  ${loop}
+  Pop $R9
+!macroend
+
 ; Documents saved in the app's folder must outlive the app. RemoveAppFiles deletes the files
 ; that were installed, and then each folder only if it is empty.
 !include "app-files.nsh"
 
 !macro customRemoveFiles
   SetOutPath $TEMP ; a folder in use can't be removed
-  ClearErrors
-  Delete "$INSTDIR\${APP_EXECUTABLE_FILENAME}"
+  !insertmacro DeleteHeld "$INSTDIR\${APP_EXECUTABLE_FILENAME}"
   ${if} ${Errors} ; still running, so nothing is removed
     Abort "$(appCannotBeClosed)"
   ${endIf}

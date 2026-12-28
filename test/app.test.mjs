@@ -35,7 +35,8 @@ test('unsaved tabs come back after closing, without a prompt', async () => {
 
 test('unsaved text survives a crash', async () => {
   await key('Control+End'); await type(' and eggs');
-  await page.waitForTimeout(900);
+  const backups = path.join(app.root, 'user', 'backups');
+  await until(() => readdirSync(backups).some((name) => name.endsWith('.txt') && /milk and eggs/.test(readFileSync(path.join(backups, name), 'utf8'))));
   await kill();
   page = await launch();
   await until(async () => /milk and eggs/.test(await text()));
@@ -262,4 +263,4 @@ test('close every tab', async () => {
   await shot('empty');
 });
 
-test('no errors in the window', () => assert.deepEqual(app.errors, []));
+test('no errors in the window', async () => assert.deepEqual(await app.problems(), []));

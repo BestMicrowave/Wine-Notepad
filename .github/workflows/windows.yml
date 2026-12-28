@@ -47,6 +47,10 @@ jobs:
           cache: npm
       - run: npm ci
       - run: npm run dist
+      # The packed app leaves out parts of Electron, so it has to show that it runs without them.
+      - run: node --test test/app.test.mjs test/everyday.test.mjs
+        env:
+          APP_BIN: ${{ github.workspace }}\release\win-unpacked\Wine Notepad.exe
       - run: curl.exe -fsSL -o old-setup.exe https://github.com/BestMicrowave/Wine-Notepad/releases/download/v0.1.5/Wine-Notepad-Setup-0.1.5.exe
       - run: npm run test:installer
         env:

@@ -1,22 +1,24 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { buildRegex, globFilter, replaceText, searchText } from '../src/shared/text-search.js';
-import { mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { buildRegex, globFilter, mayMatch, replaceText, searchText } from '../src/shared/text-search.js';
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { open } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import nspell from 'nspell';
 import { decode, detect, encode, isBinary, isLossless } from '../src/main/encoding.js';
-import { readText, replaceBytes, writeText } from '../src/main/files.js';
+import { readText, renamePath, replaceBytes, retry, writeText } from '../src/main/files.js';
 import { makeHistory } from '../src/main/history.js';
+import { newNotePath } from '../src/main/notes.js';
 import { picturePath } from '../src/main/pictures.js';
+import { makeQueue } from '../src/main/queue.js';
 import { readAdded, wholeCharacters } from '../src/main/tail.js';
 import { keyName } from '../src/renderer/keys.js';
 import { forMac, inSymbols } from '../src/renderer/mac-keys.js';
 import { EXTRA_WORDS } from '../src/shared/extra-words.js';
 import { makePaths } from '../src/shared/paths.js';
 import { codeBlocks, makeSpeller, wordsIn } from '../src/shared/spelling.js';
-import { fromBase64, lineTools, mapLines, toBase64 } from '../src/shared/text-tools.js';
+import { countWords, fromBase64, inCommon, lineTools, mapLines, toBase64 } from '../src/shared/text-tools.js';
 
 const o = (query, x = {}) => ({ query, regex: false, caseSensitive: false, wholeWord: false, ...x });
 
@@ -107,6 +109,52 @@ test('a save never takes another program\'s version for its own', async () => {
   assert.equal(readFileSync(file, 'utf8'), 'theirs');
   rmSync(dir, { recursive: true });
 });
+test('renaming never replaces another file', async () => {
+  const dir = mkdtempSync(path.join(tmpdir(), 'rename-'));
+  const at = (name) => path.join(dir, name);
+  writeFileSync(at('a.txt'), 'a'); writeFileSync(at('b.txt'), 'b');
+  await assert.rejects(renamePath(at('a.txt'), at('b.txt')), { code: 'EEXIST' });
+  await renamePath(at('a.txt'), at('A.txt'));
+  assert.deepEqual(readdirSync(dir).sort(), ['A.txt', 'b.txt']);
+  if (!existsSync(at('B.txt'))) { // where B.txt can be another file than b.txt
+    writeFileSync(at('B.txt'), 'other');
+    await assert.rejects(renamePath(at('b.txt'), at('B.txt')), { code: 'EEXIST' });
+    assert.equal(readFileSync(at('B.txt'), 'utf8'), 'other');
+  }
+  rmSync(dir, { recursive: true });
+});
+test('a file held by another program for a moment is tried again', async () => {
+  let tries = 0;
+  const held = (code, times) => async () => { if (++tries <= times) throw Object.assign(new Error(code), { code }); return 'done'; };
+  assert.equal(await retry(held('EPERM', 2), [1, 1, 1]), 'done');
+  tries = 0; await assert.rejects(retry(held('EPERM', 9), [1, 1, 1]), { code: 'EPERM' }); assert.equal(tries, 4);
+  tries = 0; await assert.rejects(retry(held('ENOSPC', 9), [1, 1, 1]), { code: 'ENOSPC' }); assert.equal(tries, 1);
+});
+test('writes to one file keep their order, also after one fails', async () => {
+  const queue = makeQueue();
+  const done = [];
+  const slow = (name, ms) => () => new Promise((r) => { setTimeout(() => { done.push(name); r(name); }, ms); });
+  const failing = queue.run('a', () => Promise.reject(new Error('full')));
+  queue.run('a', slow('first', 30)); const last = queue.run('a', slow('second', 1)); queue.run('b', slow('other', 1));
+  await assert.rejects(failing, /full/);
+  assert.equal(await last, 'second');
+  assert.deepEqual(done, ['other', 'first', 'second']);
+  assert.deepEqual(await queue.settled(), []);
+});
+test('notes started in the same second get names of their own', () => {
+  const now = new Date(2026, 0, 2, 3, 4, 5);
+  const names = [1, 2, 3].map(() => path.basename(newNotePath(path.join(tmpdir(), 'no-notes'), now)));
+  assert.deepEqual(names, ['Note 2026-01-02 030405.md', 'Note 2026-01-02 030405 (2).md', 'Note 2026-01-02 030405 (3).md']);
+});
+test('the quick look before a search never rules out a match', () => {
+  const texts = ['one\r\ntwo\nthree', 'One', 'café', '', 'a.b', 'end\n'];
+  const searches = [o('ONE'), o('one', { caseSensitive: true }), o('two', { wholeWord: true }), o('caf', { wholeWord: true }), o('a.b'), o('^t', { regex: true }), o('e$', { regex: true })];
+  for (const options of searches) {
+    const re = buildRegex(options);
+    for (const text of texts) if (searchText(text, re).length) assert.ok(mayMatch(text, re, options), `${options.query} in ${text}`);
+  }
+  assert.equal(mayMatch('one two', buildRegex(o('three')), o('three')), false);
+});
 test('paths, including a whole drive', () => {
   const p = makePaths(true);
   assert.equal(p.join('D:\\', 'new.txt'), 'D:\\new.txt');
@@ -114,6 +162,8 @@ test('paths, including a whole drive', () => {
   assert.equal(p.relative('D:\\', 'D:\\foo.txt'), 'foo.txt');
   assert.equal(p.relative('D:\\a', 'D:\\a\\b\\foo.txt'), 'b\\foo.txt');
   assert.deepEqual([p.within('d:\\foo.txt', 'D:\\'), p.within('D:\\ab\\c', 'D:\\a'), p.within('D:\\A\\c', 'D:\\a')], [true, false, true]);
+  assert.equal(p.pathKey('D:\\A.txt'), p.pathKey('d:\\a.TXT'));
+  assert.notEqual(makePaths(false).pathKey('/A.txt'), makePaths(false).pathKey('/a.txt'));
   assert.deepEqual([p.baseName('D:\\a\\b.txt'), p.dirName('D:\\a\\b.txt')], ['b.txt', 'D:\\a']);
 });
 test('line tools', () => {
@@ -123,6 +173,9 @@ test('line tools', () => {
   assert.equal(mapLines('a\n\na\n\n', lineTools.unique), 'a\n\n');
   assert.equal(mapLines('\n', lineTools.dropEmpty), '');
   assert.equal(fromBase64(toBase64('héllo 😀')), 'héllo 😀');
+  assert.deepEqual(['', ' \n', 'one', ' one  two\nthree\u00a0four '].map(countWords), [0, 0, 1, 4]);
+  assert.deepEqual([inCommon('abcd', 'abXd'), inCommon('aa', 'aaa'), inCommon('', 'a'), inCommon('ab', 'ab')],
+    [{ start: 2, end: 1 }, { start: 2, end: 0 }, { start: 0, end: 0 }, { start: 2, end: 0 }]);
 });
 test('shortcuts on different keyboards', () => {
   const press = (key, code, mods = '') => keyName({ key, code, ctrlKey: mods.includes('c'), altKey: mods.includes('a'), shiftKey: mods.includes('s'), metaKey: false, getModifierState: () => false });
@@ -238,8 +291,28 @@ test('history keeps every save, but thins out what a file saves by itself', asyn
     assert.deepEqual([(await history.list(file)).length, (await texts())[0]], [100, 'save 129']);
     await makeHistory(path.join(root, 'kept'), { room: 500 }).prune();
     assert.ok((await history.list(file)).length < 20);
+    await makeHistory(path.join(root, 'kept'), { room: 0 }).prune();
+    assert.deepEqual(readdirSync(path.join(root, 'kept')), [], 'nothing is left of a file without versions');
+    await history.keep(file, [{ text: 'again' }], 'utf8');
     await history.forget(file);
     assert.equal((await history.list(file)).length, 0);
+  } finally { rmSync(root, { recursive: true, force: true }); }
+});
+test('history goes along when a file or its folder gets a new name', async () => {
+  const root = mkdtempSync(path.join(tmpdir(), 'moved-'));
+  try {
+    const history = makeHistory(path.join(root, 'kept'), { ignoreCase: false });
+    const at = (...names) => path.join(root, ...names);
+    const count = async (...names) => (await history.list(at(...names))).length;
+    for (const name of ['old/a.txt', 'old/in/b.txt', 'older.txt']) await history.keep(at(name), [{ text: 'one', time: 1 }, { text: 'two', time: 2 }], 'utf8');
+    mkdirSync(at('new', 'in'), { recursive: true });
+    await history.renamed(at('old'), at('new'));
+    assert.deepEqual([await count('new', 'a.txt'), await count('new', 'in', 'b.txt'), await count('old', 'a.txt'), await count('older.txt')], [2, 2, 0, 2]);
+    // A name that had a history of its own keeps that too.
+    await history.renamed(at('older.txt'), at('new', 'a.txt'));
+    await history.keep(at('new', 'a.txt'), [{ text: 'three', time: 9 }], 'utf8');
+    assert.deepEqual([await count('new', 'a.txt'), await count('older.txt')], [3, 0]);
+    assert.deepEqual((await history.gone()).map((f) => f.path).sort(), [at('new', 'a.txt'), at('new', 'in', 'b.txt')]);
   } finally { rmSync(root, { recursive: true, force: true }); }
 });
 test('following a file reads only what was added, and notices a new file', async () => {
@@ -247,18 +320,19 @@ test('following a file reads only what was added, and notices a new file', async
   try {
     const file = path.join(root, 'app.log');
     for (const encoding of ['utf8', 'utf16le', 'windows1252', 'shiftjis']) {
-      writeFileSync(file, encode('one\n', encoding));
+      writeFileSync(file, encode('one\r\n', encoding));
       let at = await readText(file, { force: encoding });
-      const all = encode('one\ntwo é\nthree\n'.replace('é', encoding === 'shiftjis' ? 'あ' : 'é'), encoding);
+      const all = encode('one\r\ntwo é\r\nthree\r\n'.replace('é', encoding === 'shiftjis' ? 'あ' : 'é'), encoding);
       let added = '';
       // One byte at a time, so every character is cut in two at some point.
       for (let n = at.size + 1; n <= all.length; n++) {
         writeFileSync(file, all.subarray(0, n));
         const next = await readAdded(file, { ...at, encoding });
         added += next.text;
+        assert.ok(!next.text.endsWith('\r'), 'a line break arrives in one piece');
         at = next;
       }
-      assert.equal(`one\n${added}`, decode(all, encoding), encoding);
+      assert.equal(`one\r\n${added}`, decode(all, encoding), encoding);
     }
     const at = await readText(file, { force: 'utf8' });
     writeFileSync(file, 'a different file that is longer than before');

@@ -126,7 +126,8 @@ test('file history keeps the text of closed files that Replace all changed', asy
   await key('Control+Shift+F'); await page.fill('#s-query', 'Sam'); await page.fill('#s-replace', 'Alex'); await page.click('#s-replace-go');
   await until(async () => (await page.locator('#ask-text').textContent()).includes('File history keeps the text they had'));
   await answer('Replace');
-  await until(() => read('letters/one.txt') === 'Dear Alex,\nBye Alex\n');
+  await until(async () => (await page.locator('#s-status').textContent()) === 'Replaced 2 matches.');
+  assert.equal(read('letters/one.txt'), 'Dear Alex,\nBye Alex\n');
   await page.click('#s-close');
   await openFile('letters/one.txt');
   await key('Control+Alt+H');
@@ -215,6 +216,13 @@ test('following a log shows new lines and keeps to the end', async () => {
   // A log that starts over is read again.
   renameSync(file('app.log'), file('app.log.1')); writeFileSync(file('app.log'), 'new day\n');
   await until(async () => /new day/.test(await text()) && !/event/.test(await text()));
+  // Also when there is no log for a while.
+  appendFileSync(file('app.log'), 'more\n'.repeat(80));
+  await until(async () => /more/.test(await text()) && !/new day/.test(await text()));
+  renameSync(file('app.log'), file('app.log.2'));
+  await until(async () => (await notice()).includes('This file was moved or deleted'));
+  writeFileSync(file('app.log'), 'next day\n');
+  await until(async () => /next day/.test(await text()));
   assert.equal(await page.locator('.tab.active.dirty').count(), 0);
   await page.locator('#notice button', { hasText: 'Stop following' }).click();
   appendFileSync(file('app.log'), 'unseen\n');
@@ -299,4 +307,33 @@ test('always on top goes on and off', async () => {
   await until(async () => !(await onTop()));
 });
 
-test('no errors in the window', () => assert.deepEqual(app.errors, []));
+test('what follows a save waits until it is done', async () => {
+  await app.evaluate(() => {
+    const fs = process.mainModule.require('fs/promises');
+    const { open } = fs;
+    fs.open = async (...args) => {
+      const handle = await open(...args);
+      const sync = handle.sync.bind(handle);
+      handle.sync = async () => { await new Promise((r) => setTimeout(r, 1000)); return sync(); };
+      return handle;
+    };
+    globalThis.fast = () => { fs.open = open; };
+  });
+  writeFileSync(file('slow.txt'), 'one');
+  await openFile('slow.txt');
+  await rewrite('two'); await key('Control+S'); await key('Control+Alt+H');
+  await until(async () => (await items()).length === 3);
+  await key('Escape');
+  await rewrite('three'); await key('Control+S');
+  await page.locator('.tab.active').click({ button: 'right' }); await menuItem('Rename…').click();
+  await page.fill('#ask-input', 'renamed.txt'); await key('Enter');
+  await until(async () => (await active()) === file('renamed.txt'));
+  assert.equal(read('renamed.txt'), 'three');
+  await rewrite('four'); await key('Control+S'); await key('Control+W');
+  await until(async () => (await active()) !== file('renamed.txt'));
+  assert.equal(read('renamed.txt'), 'four');
+  assert.equal(await page.locator('#ask').isVisible(), false);
+  await app.evaluate(() => globalThis.fast());
+});
+
+test('no errors in the window', async () => assert.deepEqual(await app.problems(), []));

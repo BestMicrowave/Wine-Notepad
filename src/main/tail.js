@@ -6,8 +6,14 @@ const MOST = 16 * 1024 * 1024; // at once. A bigger jump is read as a whole.
 const LARGEST = 64 * 1024 * 1024;
 export const endOf = (buf) => buf.subarray(-64);
 
-// Leaves out a character whose last bytes have not been written yet.
+// Leaves out a character whose last bytes have not been written yet, and a carriage return
+// at the end, since the other half of that line break may still come.
 export function wholeCharacters(buf, encoding) {
+  const whole = withoutHalf(buf, encoding);
+  const size = encoding.startsWith('utf16') ? 2 : 1;
+  return decode(whole.subarray(-size), encoding) === '\r' ? whole.subarray(0, -size) : whole;
+}
+function withoutHalf(buf, encoding) {
   if (encoding.startsWith('utf16')) return buf.subarray(0, buf.length - (buf.length % 2));
   if (encoding.startsWith('utf8')) {
     let start = Math.max(0, buf.length - 1);

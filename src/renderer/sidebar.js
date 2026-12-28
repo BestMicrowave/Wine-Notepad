@@ -1,12 +1,14 @@
 // The folder tree.
 import { $, ask, el, say, showMenu } from './ui.js';
-import { baseName, dirName, docs, env, join, samePath, within } from './docs.js';
+import { baseName, dirName, env, join, samePath, savesDone, within } from './docs.js';
 import { badName, SHOW_FILE, SYSTEM, TRASH } from './system.js';
 
 const api = window.api;
 const expanded = new Set();
 let actions;
-let drawing = 0;
+let turn = 0;
+let newest = 0; // the turn of the tree on screen
+let drawn = ''; // what it shows
 
 export function initSidebar(a) {
   actions = a;
@@ -18,44 +20,58 @@ export const expandedFolders = () => [...expanded];
 export function setExpanded(list) { expanded.clear(); list.forEach((p) => expanded.add(p)); }
 
 export async function drawTree() {
-  const turn = ++drawing;
+  const mine = ++turn;
+  const { folder } = env;
   const tree = $('tree');
-  $('folder-new').hidden = !env.folder;
-  $('folder-name').textContent = env.folder ? baseName(env.folder) || env.folder : 'Folder';
-  $('folder-name').title = env.folder || '';
-  if (!env.folder) {
+  $('folder-new').hidden = !folder;
+  $('folder-name').textContent = folder ? baseName(folder) || folder : 'Folder';
+  $('folder-name').title = folder || '';
+  if (!folder) {
+    drawn = '';
     tree.replaceChildren(el('div', { class: 'side-empty' }, el('button', { onclick: actions.openFolder }, 'Open a folder'), ' to browse its files here.'));
     return;
   }
   const rows = [];
+  let message = 'This folder is empty.';
   const visit = async (dir, depth) => {
     const list = await api.list(dir);
     if (list.error) {
-      if (depth === 0) rows.push(el('div', { class: 'side-empty' }, `Can't read this folder. ${list.error}`));
+      if (depth === 0) message = `Can't read this folder. ${list.error}`;
       return;
     }
     for (const entry of list) {
       const isOpen = entry.isDir && expanded.has(entry.path);
-      rows.push(el('button', {
-        class: 'row', role: 'treeitem', title: entry.path, 'data-path': entry.path,
-        style: `padding-left:${14 + depth * 13}px`,
-        onclick: () => {
-          if (!entry.isDir) return actions.open(entry.path);
-          if (isOpen) expanded.delete(entry.path); else expanded.add(entry.path);
-          drawTree();
-          actions.changed();
-        },
-        oncontextmenu: (e) => { e.preventDefault(); showMenu(entry.isDir ? folderMenu(entry.path) : fileMenu(entry.path), e.clientX, e.clientY); },
-      }, el('span', { class: `twist${isOpen ? ' open' : ''}` }, entry.isDir ? '▶' : ''), el('span', { class: 'name' }, entry.name)));
+      rows.push({ ...entry, depth, isOpen });
       if (isOpen) await visit(entry.path, depth + 1);
     }
   };
-  await visit(env.folder, 0);
-  if (turn !== drawing) return;
+  await visit(folder, 0);
+  if (folder !== env.folder || mine < newest) return;
+  newest = mine;
+  // Other programs can change files all the time. A tree that still looks the same is left
+  // alone, so that a click in it always lands.
+  const looks = JSON.stringify([message, rows]);
+  if (looks === drawn) return;
+  drawn = looks;
   const scroll = tree.scrollTop;
-  tree.replaceChildren(...(rows.length ? rows : [el('div', { class: 'side-empty' }, 'This folder is empty.')]));
+  const focused = tree.contains(document.activeElement) && document.activeElement.dataset.path;
+  tree.replaceChildren(...(rows.length ? rows.map(rowOf) : [el('div', { class: 'side-empty' }, message)]));
   tree.scrollTop = scroll;
+  if (focused) [...tree.children].find((row) => row.dataset.path === focused)?.focus({ preventScroll: true });
   markActive(lastActive);
+}
+
+function rowOf({ name, path, isDir, isOpen, depth }) {
+  const click = () => {
+    if (!isDir) return actions.open(path);
+    if (isOpen) expanded.delete(path); else expanded.add(path);
+    drawTree();
+    actions.changed();
+  };
+  return el('button', {
+    class: 'row', role: 'treeitem', title: path, 'data-path': path, style: `padding-left:${14 + depth * 13}px`, onclick: click,
+    oncontextmenu: (e) => { e.preventDefault(); showMenu(isDir ? folderMenu(path) : fileMenu(path), e.clientX, e.clientY); },
+  }, el('span', { class: `twist${isOpen ? ' open' : ''}` }, isDir ? '▶' : ''), el('span', { class: 'name' }, name));
 }
 
 let lastActive = null;
@@ -107,15 +123,17 @@ export async function renamePath(path) {
   if (!name || name === old) return;
   if (badName(name)) return say(`${SYSTEM} doesn't allow the name "${name}".`);
   const to = join(dirName(path), name);
+  await savesDone(); // they still go to the old name
   const r = await api.rename(path, to);
   if (r?.error) return say(`Couldn't rename ${old}. ${r.error}`);
-  for (const doc of docs) if (within(doc.path, path)) actions.moved(doc, to + doc.path.slice(path.length));
+  actions.renamed(path, to);
   for (const p of [...expanded]) if (within(p, path)) { expanded.delete(p); expanded.add(to + p.slice(path.length)); }
   drawTree();
 }
 
 async function trashPath(path) {
   const name = baseName(path);
+  await savesDone();
   const r = await api.trash(path);
   if (r?.error) return say(`Couldn't delete ${name}. ${r.error}`);
   say(`Moved ${name} to the ${TRASH}`);

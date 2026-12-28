@@ -1,6 +1,6 @@
 // Earlier versions of files: looking at them, bringing one back, and recovering deleted files.
 import { ask, openPalette, say } from './ui.js';
-import { addGone, baseName, dirName, hooks, replaceContent, title } from './docs.js';
+import { addGone, baseName, dirName, replaceContent, title } from './docs.js';
 import { closeCompare, compare } from './compare.js';
 
 const api = window.api;
@@ -20,6 +20,7 @@ export async function fileHistory() {
   const doc = app.current();
   if (!doc) return;
   if (!doc.path) return say('Save this tab as a file first. Its history starts then.');
+  await doc.saveJob; // a save that is under way belongs in the list
   const list = await api.versions(doc.path);
   if (list.error) return say(`Couldn't read the history. ${list.error}`);
   if (!list.length) return say(app.settings.history ? 'No earlier versions yet. One is kept each time you save.' : 'File history is off. Turn it on with File > Keep file history.');
@@ -38,7 +39,7 @@ async function look(doc, time) {
   compare({
     doc, text: version.text, name: when(time), title: `${title(doc)}, as it is now`,
     action: ['Bring this version back', () => {
-      hooks.replaced(doc, () => replaceContent(doc, version.text));
+      replaceContent(doc, version.text);
       closeCompare();
       say(`Brought back the version from ${when(time)}. Undo goes back.`);
     }],

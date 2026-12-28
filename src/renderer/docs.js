@@ -1,15 +1,16 @@
 // Open documents: loading, saving, backups, and changes made by other programs.
 import * as monaco from 'monaco-editor';
 import { makePaths } from '../shared/paths.js';
+import { inCommon } from '../shared/text-tools.js';
 import { ask, say } from './ui.js';
 
 const api = window.api;
 export const docs = [];
 export const closed = [];
-export const hooks = { changed() {}, removed() {}, replaced() {} };
+export const hooks = { changed() {}, removed() {}, replaced() {}, savedAs() {} };
 export const env = { notesDir: '', settings: null };
 
-export const { samePath, baseName, dirName, join, within, relative } = makePaths(api.platform === 'win32');
+export const { pathKey, samePath, baseName, dirName, join, within, relative } = makePaths(api.platform === 'win32');
 export const isNote = (doc) => within(doc.path, env.notesDir);
 // Notes always save themselves, and other files do while Auto save is on.
 export const savesItself = (doc) => !!doc.path && (isNote(doc) || env.settings.autoSave) && !(doc.conflict || doc.missing || doc.damaged || doc.unsaved);
@@ -65,10 +66,32 @@ function build({ id = crypto.randomUUID(), path = null, text = '', encoding = 'u
   return doc;
 }
 
+// Puts other text in a tab, as one step that can be undone. The cursor and the view stay
+// where they are, and bookmarks stay with the lines that are still there.
 export function replaceContent(doc, text) {
-  doc.model.pushStackElement();
-  doc.model.pushEditOperations([], [{ range: doc.model.getFullModelRange(), text }], () => null);
-  doc.model.pushStackElement();
+  const { model } = doc;
+  const before = model.getLinesContent();
+  const after = text.split(/\r\n|\r|\n/);
+  const { start, end } = inCommon(before, after);
+  if (start === before.length && start === after.length) return;
+  const marks = bookmarkLines(doc).map((n) => (n > before.length - end ? n + after.length - before.length : Math.min(n, after.length)));
+  // Replaces lines from (counted from 0) up to but not including to.
+  const lines = (from, to, by) => ({ range: new monaco.Range(from + 1, 1, to, model.getLineMaxColumn(to)), text: by.join('\n') });
+  let edits;
+  if (before.length === after.length) edits = before.flatMap((line, i) => (line === after[i] ? [] : [lines(i, i + 1, [after[i]])]));
+  else {
+    // Both sides need at least one line, or there is no line to put the others next to.
+    const spare = start + end === Math.min(before.length, after.length) ? 1 : 0;
+    const from = end ? start : start - spare;
+    const kept = end ? end - spare : end;
+    edits = [lines(from, before.length - kept, after.slice(from, after.length - kept))];
+  }
+  hooks.replaced(doc, () => {
+    model.pushStackElement();
+    model.pushEditOperations([], edits, () => null);
+    model.pushStackElement();
+  });
+  setBookmarks(doc, marks);
 }
 
 export function addUntitled(options = {}) {
@@ -82,7 +105,7 @@ const opening = new Map();
 export function openPath(path) {
   const existing = findPath(path);
   if (existing) return Promise.resolve(existing);
-  const key = path.toLowerCase();
+  const key = pathKey(path);
   if (!opening.has(key)) {
     opening.set(key, (async () => {
       const file = await api.read(path);
@@ -96,6 +119,20 @@ export function openPath(path) {
     })().finally(() => opening.delete(key)));
   }
   return opening.get(key);
+}
+
+// How the file is written from its next save on.
+export function changeEncoding(doc, encoding) {
+  doc.encoding = encoding;
+  if (!doc.path) return;
+  doc.savedVersion = -1;
+  backup(doc);
+  saveLater(doc);
+}
+
+export function setPath(doc, path) {
+  doc.path = path;
+  if (!doc.languageSet) monaco.editor.setModelLanguage(doc.model, languageFor(path));
 }
 
 // Text for a tab that is about to be discarded, so Reopen closed tab can bring it back.
@@ -157,6 +194,9 @@ export function save(doc, options = {}) {
   return job;
 }
 
+// Every save that is under way has ended.
+export const savesDone = () => Promise.all(docs.map((d) => d.saveJob));
+
 async function write(doc, { as = false, quiet = false }) {
   clearTimeout(doc.saveTimer);
   if (doc.model.isDisposed()) return false;
@@ -171,10 +211,7 @@ async function write(doc, { as = false, quiet = false }) {
     const saved = await store(doc, path, quiet);
     if (doc.unsaved !== (quiet && !saved)) { doc.unsaved = quiet && !saved; hooks.changed(doc); }
     if (!saved) return false;
-    if (doc.path !== path) {
-      doc.path = path;
-      if (!doc.languageSet) monaco.editor.setModelLanguage(doc.model, languageFor(path));
-    }
+    if (doc.path !== path) { setPath(doc, path); hooks.savedAs(doc); }
     if (doc.readAs) doc.readAs = doc.encoding;
     Object.assign(doc, { ...saved, diskEncoding: doc.encoding, missing: false, conflict: false, damaged: false, end: null });
     doc.saves++;
@@ -258,7 +295,7 @@ async function store(doc, path, quiet) {
         buttons: ['Replace it with �', 'Cancel'],
       });
       if (pick !== 0) return null;
-      hooks.replaced(doc, () => replaceContent(doc, doc.model.getValue().toWellFormed()));
+      replaceContent(doc, doc.model.getValue().toWellFormed());
     } else {
       const pick = await ask({
         title: 'Some characters don\'t fit this file\'s encoding',
@@ -292,6 +329,7 @@ export function close(doc) {
 }
 async function closeTab(doc) {
   if (savesItself(doc) && !isBlankNote(doc)) await save(doc, { quiet: true });
+  else await doc.saveJob;
   if (!docs.includes(doc)) return true;
   if (isDirty(doc) && !isBlankNote(doc)) {
     const pick = await ask({
@@ -321,7 +359,7 @@ export async function reload(doc, { force = doc.readAs, auto = false } = {}) {
     hooks.changed(doc, true);
     return;
   }
-  hooks.replaced(doc, () => replaceContent(doc, file.text));
+  replaceContent(doc, file.text);
   doc.model.setEOL(/\r\n/.test(file.text) ? 1 : 0);
   Object.assign(doc, {
     encoding: file.encoding, diskEncoding: file.encoding, readAs: force, damaged: file.damaged, mtime: file.mtime, size: file.size, end: file.end,
@@ -367,19 +405,28 @@ export async function readNew(doc) {
   return !!added.text;
 }
 
+async function look(list) {
+  const before = list.map((d) => d.saves);
+  const times = await api.stat(list.map((d) => d.path));
+  if (times.error) return;
+  for (const [i, doc] of list.entries()) {
+    if (!doc.busy && doc.saves === before[i] && docs.includes(doc)) await compare(doc, times[i]);
+  }
+}
+
+// For a followed file that is gone. Returns true once it is back.
+export async function lookAgain(doc) {
+  if (!doc.busy) await look([doc]);
+  return !doc.missing;
+}
+
 let checking = false;
 export async function checkDisk() {
   if (checking) return;
   checking = true;
   try {
-    const list = docs.filter((d) => d.path && d.mtime && !d.busy && !(d.follow && !d.missing && !isEdited(d)));
-    if (!list.length) return;
-    const before = list.map((d) => d.saves);
-    const times = await api.stat(list.map((d) => d.path));
-    if (times.error) return;
-    for (const [i, doc] of list.entries()) {
-      if (!doc.busy && doc.saves === before[i] && docs.includes(doc)) await compare(doc, times[i]);
-    }
+    const list = docs.filter((d) => d.path && d.mtime && !d.busy && !(d.follow && !isEdited(d)));
+    if (list.length) await look(list);
   } finally { checking = false; }
 }
 
@@ -398,15 +445,17 @@ async function compare(doc, time) {
 // ---- session -----------------------------------------------------------
 
 export const bookmarkLines = (doc) => doc.marks.map((id) => doc.model.getDecorationRange(id)?.startLineNumber).filter(Boolean).sort((a, b) => a - b);
+// Leaves out lines the text doesn't have.
 export function setBookmarks(doc, lines) {
-  doc.marks = doc.model.deltaDecorations(doc.marks, [...new Set(lines)].map((n) => ({
+  const last = doc.model.getLineCount();
+  doc.marks = doc.model.deltaDecorations(doc.marks, [...new Set(lines)].filter((n) => n <= last).map((n) => ({
     range: new monaco.Range(n, 1, n, 1),
     options: { glyphMarginClassName: 'bookmark', stickiness: 1, overviewRuler: { color: '#f2a65a', position: 4 } },
   })));
 }
 
 export const describeDoc = (doc) => ({
-  id: doc.id, path: doc.path, backup: isDirty(doc), mtime: doc.mtime, conflict: doc.conflict,
+  id: doc.id, path: doc.path, mtime: doc.mtime, conflict: doc.conflict,
   encoding: doc.encoding, diskEncoding: doc.diskEncoding, readAs: doc.readAs,
   language: doc.languageSet ? doc.model.getLanguageId() : undefined, eol: doc.model.getEOL() === '\r\n' ? 'CRLF' : 'LF',
   views: doc.views, marks: bookmarkLines(doc), pinned: doc.pinned, follow: doc.follow,
@@ -438,15 +487,14 @@ function restoreTab(tab, file, backupText) {
       // On top of the saved text, so Undo leads back to it.
       replaceContent(doc, backupText);
       if (tab.eol) doc.model.setEOL(tab.eol === 'CRLF' ? 1 : 0);
-      doc.encoding = tab.encoding || file.encoding;
-      doc.conflict = !!tab.conflict || tab.mtime !== file.mtime;
+      if (tab.encoding && tab.encoding !== file.encoding) Object.assign(doc, { encoding: tab.encoding, savedVersion: -1 });
+      doc.conflict = isEdited(doc) && (!!tab.conflict || tab.mtime !== file.mtime);
     }
   }
   doc.hasBackup = unsaved;
   doc.readAs = tab.readAs || null;
   doc.views = tab.views || [null, null];
   doc.follow = !!tab.follow && !unsaved;
-  const last = doc.model.getLineCount();
-  setBookmarks(doc, (tab.marks || []).filter((n) => n <= last));
+  setBookmarks(doc, tab.marks || []);
   return doc;
 }

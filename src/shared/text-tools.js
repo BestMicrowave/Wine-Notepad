@@ -19,6 +19,23 @@ export const lineTools = {
   trimEnds: (lines) => lines.map((l) => l.trimEnd()),
 };
 
+export function countWords(text) {
+  let words = 0;
+  const word = /\S+/g;
+  while (word.test(text)) words++;
+  return words;
+}
+
+// How many characters of two texts, or items of two lists, are the same at the start and at the end.
+export function inCommon(a, b) {
+  const most = Math.min(a.length, b.length);
+  let start = 0;
+  while (start < most && a[start] === b[start]) start++;
+  let end = 0;
+  while (end < most - start && a.at(-1 - end) === b.at(-1 - end)) end++;
+  return { start, end };
+}
+
 export function toBase64(text) {
   let bytes = '';
   for (const b of new TextEncoder().encode(text)) bytes += String.fromCharCode(b);

@@ -154,4 +154,4 @@ test('quitting from the menu keeps unsaved text', only, async () => {
   await until(async () => (await tabs()).at(-1) === 'still here');
 });
 
-test('no errors in the window', only, () => assert.deepEqual(app.errors, []));
+test('no errors in the window', only, async () => assert.deepEqual(await app.problems(), []));

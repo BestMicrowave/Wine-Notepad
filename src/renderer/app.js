@@ -1,9 +1,11 @@
 import * as monaco from 'monaco-editor';
 import './style.css';
 import { applyTheme, THEMES } from './themes.js';
-import { $, ask, el, openPalette, say, showMenu } from './ui.js';
+import { $, ask, el, openPalette, say } from './ui.js';
 import * as D from './docs.js';
-import { drawTree, expandedFolders, initSidebar, markActive, renamePath, setExpanded } from './sidebar.js';
+import { drawTree, expandedFolders, initSidebar, markActive, setExpanded } from './sidebar.js';
+import { closeAll, cycleTabs, drawTabs, forget, initTabs, lastUsed, pin, reopenClosed, step, use } from './tabs.js';
+import { initPickers, pickEncoding, pickFont, pickIndent, pickLanguage, pickTheme } from './pickers.js';
 import { initFind, openFind, openFindInNotes } from './find.js';
 import { toggleTask, toHtml } from './markdown.js';
 import { printDocument } from './printing.js';
@@ -11,14 +13,14 @@ import { initSpelling, nextMistake, pickSpelling, recheck, spellingOn, watchEdit
 import { bindKeys, idOf, keysOf, useKeys } from './keys.js';
 import { forMac } from './mac-keys.js';
 import { initMenubar } from './menubar.js';
-import { MAC, SHOW_FILE, SYSTEM, WINDOWS } from './system.js';
+import { MAC, WINDOWS } from './system.js';
 import { closeCompare, compare, compareEditor, comparing, goDifference, initCompare, updateCompare } from './compare.js';
 import { fileHistory, initHistory, recoverDeleted } from './history.js';
 import { initMacros, macroCommands, manageMacros, recording, runAction, runCommand, runLast, runTimes, runToEnd, saveMacro, steady, toggleRecording, watchForMacros } from './macros.js';
 import { initShortcuts, openShortcuts } from './shortcuts.js';
 import { checkForUpdates, initUpdates } from './updates.js';
 import { APP_NAME, ENCODING_NAMES, SETTINGS } from './defaults.js';
-import { fromBase64, lineTools, mapLines, toBase64 } from '../shared/text-tools.js';
+import { countWords, fromBase64, lineTools, mapLines, toBase64 } from '../shared/text-tools.js';
 
 const api = window.api;
 const { docs, env } = D;
@@ -104,7 +106,7 @@ function show(doc, i = pane, { focus = true } = {}) {
     editors[i].setModel(doc?.model ?? null);
     if (doc?.views[i]) editors[i].restoreViewState(doc.views[i]);
   }
-  if (doc) { mru = [doc, ...mru.filter((d) => d !== doc)]; pane = i; }
+  if (doc) { use(doc); pane = i; }
   $('empty').hidden = !!doc || i !== 0 || split;
   activated();
   if (focus && doc) focusEditor();
@@ -127,7 +129,6 @@ function drawTitle() {
 
 // ---- document events ---------------------------------------------------
 
-let mru = [];
 let statusTimer;
 D.hooks.changed = (doc, stateChanged) => {
   drawTabs();
@@ -140,8 +141,8 @@ D.hooks.changed = (doc, stateChanged) => {
 };
 D.hooks.removed = (doc, at) => {
   if (comparing()?.doc === doc || comparing()?.other === doc) closeCompare({ focus: false });
-  mru = mru.filter((d) => d !== doc);
-  const next = mru.find((d) => docs.includes(d)) || docs[Math.min(at, docs.length - 1)] || null;
+  forget(doc);
+  const next = lastUsed.find((d) => docs.includes(d)) || docs[Math.min(at, docs.length - 1)] || null;
   const active = pane;
   for (const i of [1, 0]) if (shown[i] === doc) show(next, i, { focus: false });
   pane = split ? active : 0;
@@ -149,16 +150,20 @@ D.hooks.removed = (doc, at) => {
   activated();
   if (next) focusEditor();
 };
+D.hooks.savedAs = (doc) => noteRecent(doc.path);
 D.hooks.replaced = (doc, change) => {
   const views = editors.map((e, i) => shown[i] === doc && e.saveViewState());
   change();
   views.forEach((v, i) => v && editors[i].restoreViewState(v));
 };
 
+function noteRecent(path) {
+  if (!D.within(path, env.notesDir)) recent = [path, ...recent.filter((p) => !D.samePath(p, path))].slice(0, 20);
+}
 async function open(path, i = pane) {
   const doc = await D.openPath(path);
   if (!doc) { recent = recent.filter((p) => !D.samePath(p, path)); return null; }
-  if (!D.isNote(doc)) recent = [path, ...recent.filter((p) => !D.samePath(p, path))].slice(0, 20);
+  noteRecent(path);
   show(doc, i);
   return doc;
 }
@@ -189,113 +194,6 @@ async function folderFiles() {
   return index.files;
 }
 api.onDirChanged(() => { index.folder = null; drawTree(); D.checkDisk(); });
-
-// ---- tabs --------------------------------------------------------------
-
-let tabsKey = '';
-let dragged = null;
-function drawTabs() {
-  const state = docs.map((d) => [d.id, D.title(d), d.path, D.isDirty(d) && !D.savesItself(d), d.missing, d === current(), split && d === shown[1 - pane], d.pinned]);
-  const key = JSON.stringify(state);
-  if (key === tabsKey) return;
-  tabsKey = key;
-  $('tabs').replaceChildren(...docs.map((doc, i) => {
-    const [, name, , dirty, missing, active, other, pinned] = state[i];
-    return el('div', {
-      class: `tab${active ? ' active' : ''}${dirty ? ' dirty' : ''}${missing ? ' missing' : ''}${other ? ' other' : ''}${pinned ? ' pinned' : ''}`,
-      role: 'tab', 'aria-selected': String(active), title: doc.path || name, draggable: true,
-      onmousedown: (e) => { if (e.button === 0 && !e.target.closest('button')) show(doc, pane, { focus: false }); if (e.button === 1) e.preventDefault(); },
-      onmouseup: (e) => { if (e.button === 0 && !e.target.closest('button')) focusEditor(); },
-      onauxclick: (e) => { if (e.button === 1 && !doc.pinned) D.close(doc); },
-      oncontextmenu: (e) => { e.preventDefault(); showMenu(tabMenu(doc), e.clientX, e.clientY); },
-      ondragstart: (e) => { dragged = doc; e.dataTransfer.effectAllowed = 'move'; e.dataTransfer.setData('text/x-tab', doc.id); },
-      ondragover: (e) => { if (dragged) { e.preventDefault(); e.currentTarget.classList.add('drop'); } },
-      ondragleave: (e) => e.currentTarget.classList.remove('drop'),
-      ondrop: (e) => { if (dragged) { e.preventDefault(); e.stopPropagation(); moveTab(dragged, doc); } },
-      ondragend: () => { dragged = null; tabsKey = ''; drawTabs(); },
-    }, el('span', { class: 'name' }, name),
-    pinned ? el('button', { class: 'pin', 'aria-label': `Unpin ${name}`, title: 'Unpin', tabIndex: -1, onclick: () => pin(doc) }, pinIcon())
-      : el('button', { class: 'close', 'aria-label': `Close ${name}`, tabIndex: -1, onclick: () => D.close(doc) }, '×'));
-  }));
-  $('tabs').querySelector('.active')?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
-}
-function moveTab(doc, before) {
-  if (doc === before) return;
-  docs.splice(docs.indexOf(doc), 1);
-  docs.splice(docs.indexOf(before), 0, doc);
-  dragged = null;
-  pinnedFirst();
-}
-function pinnedFirst() {
-  docs.sort((a, b) => b.pinned - a.pinned);
-  drawTabs();
-  saveSoon();
-}
-function pin(doc) {
-  if (!doc) return;
-  doc.pinned = !doc.pinned;
-  pinnedFirst();
-}
-function pinIcon() {
-  const make = (name, attributes) => { const node = document.createElementNS('http://www.w3.org/2000/svg', name); for (const [k, v] of Object.entries(attributes)) node.setAttribute(k, v); return node; };
-  const svg = make('svg', { viewBox: '0 0 16 16', width: 12, height: 12, 'aria-hidden': 'true' });
-  svg.append(make('path', { d: 'M5 1h6v1.4l-1 .8v4l2.2 2v1.6H8.8V15h-1.6v-4.2H3.8V9.2l2.2-2v-4l-1-.8z', fill: 'currentColor' }));
-  return svg;
-}
-$('tabs').addEventListener('wheel', (e) => { $('tabs').scrollLeft += e.deltaY || e.deltaX; }, { passive: true });
-$('tabbar').ondblclick = (e) => { if (e.target === $('tabbar') || e.target === $('tabs')) newFile(); };
-$('new-tab').onclick = newFile;
-
-// Closes many tabs at once, but never pinned ones.
-async function closeAll(list) {
-  const loose = list.filter((d) => !d.pinned);
-  if (!loose.length && list.length) say('Pinned tabs stay open.');
-  for (const doc of loose) if (!(await D.close(doc))) return;
-}
-const tabMenu = (doc) => [
-  { label: 'Close', keys: keysFor('File: Close tab'), run: () => D.close(doc) },
-  { label: 'Close other tabs', run: () => closeAll(docs.filter((d) => d !== doc)) },
-  { label: 'Close tabs to the right', run: () => closeAll(docs.slice(docs.indexOf(doc) + 1)) },
-  { label: doc.pinned ? 'Unpin tab' : 'Pin tab', run: () => pin(doc) },
-  null,
-  ...(current() && doc !== current() ? [{ label: 'Compare with the current tab', run: () => compareTabs(doc) }] : []),
-  { label: 'Save', run: () => D.save(doc) },
-  { label: 'Save as…', run: () => D.save(doc, { as: true }) },
-  ...(doc.path && doc.mtime ? [
-    null,
-    ...(D.isNote(doc) ? [] : [{ label: 'Rename…', run: () => renamePath(doc.path) }]),
-    { label: 'Copy path', run: () => navigator.clipboard.writeText(doc.path) },
-    { label: SHOW_FILE, run: () => api.reveal(doc.path) },
-  ] : []),
-];
-
-async function reopenClosed() {
-  const last = D.closed.pop();
-  if (!last) return say('No closed tabs to reopen.');
-  if (!last.path) show(D.addUntitled(last));
-  else { const doc = await open(last.path); if (doc) doc.pinned = !!last.pinned; }
-  pinnedFirst();
-}
-function step(by) {
-  if (docs.length) show(docs[(docs.indexOf(current()) + by + docs.length) % docs.length]);
-}
-
-// Ctrl+Tab walks tabs in most recently used order until Ctrl is released.
-let cycle = null;
-function cycleTabs(by) {
-  if (docs.length < 2) return;
-  if (!cycle) cycle = { list: [...mru, ...docs.filter((d) => !mru.includes(d))], at: 0 };
-  const list = cycle.list = cycle.list.filter((d) => docs.includes(d));
-  cycle.at = (cycle.at + by + list.length) % list.length;
-  show(list[cycle.at]);
-  mru = list;
-}
-addEventListener('keyup', (e) => {
-  if (e.key !== 'Control' || !cycle) return;
-  cycle = null;
-  const doc = current();
-  if (doc) mru = [doc, ...mru.filter((d) => d !== doc)];
-});
 
 // ---- notice, status, preview -------------------------------------------
 
@@ -345,7 +243,7 @@ function drawStatus() {
   $('st-enc').textContent = ENCODING_NAMES[doc.encoding];
   $('st-lang').textContent = languageName(doc.model.getLanguageId());
   const chars = doc.model.getValueLength();
-  const words = chars < 2e6 ? (doc.model.getValue().match(/\S+/g) || []).length : null;
+  const words = chars < 2e6 ? countWords(doc.model.getValue()) : null;
   $('st-count').textContent = words === null ? `${chars.toLocaleString()} characters` : `${words.toLocaleString()} ${words === 1 ? 'word' : 'words'}`;
 }
 
@@ -362,11 +260,7 @@ $('preview').addEventListener('click', (e) => {
     e.preventDefault();
     const doc = current();
     const text = line <= doc.model.getLineCount() ? toggleTask(doc.model.getLineContent(line)) : null;
-    if (text !== null) {
-      ed().pushUndoStop();
-      ed().executeEdits('task', [{ range: new monaco.Range(line, 1, line, doc.model.getLineMaxColumn(line)), text }]);
-      ed().pushUndoStop();
-    }
+    if (text !== null) change([{ range: new monaco.Range(line, 1, line, doc.model.getLineMaxColumn(line)), text }]);
     drawPreview();
     $('preview').querySelector(`[data-line="${line}"]`)?.focus();
     return;
@@ -401,7 +295,7 @@ function toggleSplit() {
     $('pane1').hidden = false;
     if (!editors[1]) makeEditor(1);
     const doc = current();
-    show(mru.find((d) => d !== doc) || doc, 1);
+    show(lastUsed.find((d) => d !== doc) || doc, 1);
   } else {
     const keep = current();
     split = false;
@@ -449,13 +343,17 @@ function edit(fn, { wholeLines = false } = {}) {
   }
   let edits;
   try { edits = ranges.map((range) => ({ range, text: fn(model.getValueInRange(range)) })); } catch { return say('That text can\'t be converted.'); }
-  ed().pushUndoStop();
-  ed().executeEdits('tools', edits);
-  ed().pushUndoStop();
+  change(edits);
   focusEditor();
 }
+// Edits at the cursors, as one step that can be undone.
+function change(edits) {
+  ed().pushUndoStop();
+  ed().executeEdits('app', edits);
+  ed().pushUndoStop();
+}
 const lineTool = (fn) => () => edit((text) => mapLines(text, fn), { wholeLines: true });
-const insert = (text) => { if (current()) { ed().executeEdits('insert', ed().getSelections().map((range) => ({ range, text, forceMoveMarkers: true }))); focusEditor(); } };
+const insert = (text) => { if (current()) { change(ed().getSelections().map((range) => ({ range, text, forceMoveMarkers: true }))); focusEditor(); } };
 
 function act(id) {
   return () => {
@@ -500,67 +398,6 @@ $('side-resize').onpointerdown = (e) => {
   e.target.onpointerup = () => { e.target.onpointermove = null; api.saveSettings(settings); };
 };
 
-function pickTheme() {
-  const use = (name) => {
-    settings.matchWindows = !name;
-    if (name) { settings.theme = name; settings.themes = { ...settings.themes, [THEMES[name].dark ? 'dark' : 'light']: name }; }
-    drawTheme();
-    api.saveSettings(settings);
-    focusEditor();
-  };
-  const { dark, light } = settings.themes;
-  const items = [
-    ...Object.keys(THEMES).map((name) => ({ label: name, name, detail: THEMES[name].dark ? 'Dark' : 'Light', run: () => use(name) })),
-    { label: `Match ${SYSTEM}`, detail: `${light} while ${SYSTEM} is light, ${dark} while it is dark`, run: () => use(null) },
-  ];
-  openPalette((query) => ({ query, items }), { placeholder: 'Choose a colour theme', onhover: (item) => applyTheme(monaco, item.name || settings.theme), oncancel: drawTheme });
-}
-async function pickFont() {
-  const name = await ask({ title: 'Editor font', text: 'Type the name of a font installed on this computer.', input: settings.fontFamily || (MAC ? 'Menlo' : 'Cascadia Mono'), buttons: ['Use font', 'Cancel'] });
-  if (name) set('fontFamily', name);
-}
-function pickLanguage() {
-  const doc = current();
-  if (!doc) return;
-  openPalette((query) => ({ query, items: monaco.languages.getLanguages().filter((l) => !l.id.includes('.')).map((l) => ({
-    label: l.aliases?.[0] || l.id,
-    run: () => { monaco.editor.setModelLanguage(doc.model, l.id); doc.languageSet = true; activated(); focusEditor(); },
-  })).sort((a, b) => a.label.localeCompare(b.label)) }), { placeholder: 'Highlight this file as' });
-}
-function pickIndent() {
-  const doc = current();
-  if (!doc) return;
-  const choice = (insertSpaces, tabSize) => ({
-    label: insertSpaces ? `Indent with ${tabSize} spaces` : `Indent with tabs, ${tabSize} wide`,
-    run: () => { doc.model.updateOptions({ insertSpaces, tabSize, indentSize: tabSize }); settings.insertSpaces = insertSpaces; settings.tabSize = tabSize; api.saveSettings(settings); drawStatus(); focusEditor(); },
-  });
-  openPalette((query) => ({ query, items: [
-    ...[2, 4, 8].map((n) => choice(true, n)), ...[2, 4, 8].map((n) => choice(false, n)),
-    { label: 'Convert indentation to spaces', run: act('editor.action.indentationToSpaces') },
-    { label: 'Convert indentation to tabs', run: act('editor.action.indentationToTabs') },
-  ] }), { placeholder: 'Indentation' });
-}
-function pickEncoding() {
-  const doc = current();
-  if (!doc) return;
-  const items = Object.entries(ENCODING_NAMES).map(([id, name]) => ({
-    label: `Save as ${name}`, detail: id === doc.encoding ? 'Current' : '',
-    run: () => { doc.encoding = id; if (doc.path) { doc.savedVersion = -1; D.backup(doc); D.saveLater(doc); } activated(); focusEditor(); },
-  }));
-  if (doc.path && doc.mtime && !D.isDirty(doc)) {
-    items.push(...Object.entries(ENCODING_NAMES).map(([id, name]) => ({ label: `Reopen as ${name}`, run: async () => { await D.reload(doc, { force: id }); focusEditor(); } })));
-  }
-  openPalette((query) => ({ query, items }), { placeholder: 'Encoding' });
-}
-const setEol = (eol) => () => { const doc = current(); if (doc) { doc.model.pushEOL(eol); D.hooks.changed(doc); drawStatus(); } };
-$('st-eol').onclick = (e) => showMenu([
-  { label: 'CRLF (Windows)', checked: current().model.getEOL() === '\r\n', run: setEol(1) },
-  { label: 'LF (Linux, macOS)', checked: current().model.getEOL() === '\n', run: setEol(0) },
-], e.clientX - 40, innerHeight - 90);
-$('st-indent').onclick = pickIndent;
-$('st-enc').onclick = pickEncoding;
-$('st-lang').onclick = pickLanguage;
-
 // ---- palettes ----------------------------------------------------------
 
 function gotoAnything(value = '') {
@@ -577,13 +414,13 @@ function gotoAnything(value = '') {
     const seen = new Set();
     const items = [];
     const add = (path, label, detail) => {
-      const key = path.toLowerCase();
+      const key = D.pathKey(path);
       if (seen.has(key)) return;
       seen.add(key);
       items.push({ label, detail, run: async () => { if (await open(path) && line?.[2]) jump(Number(line[2])); } });
     };
-    for (const d of mru) {
-      if (d.path) seen.add(d.path.toLowerCase());
+    for (const d of lastUsed) {
+      if (d.path) seen.add(D.pathKey(d.path));
       items.push({ label: D.title(d), detail: d.path ? D.dirName(d.path) : 'Not saved yet', run: () => { show(d); if (line?.[2]) jump(Number(line[2])); } });
     }
     notes.forEach((n) => add(n.path, n.title, 'Note'));
@@ -824,15 +661,21 @@ function follow(doc) {
   doc.follow = !doc.follow;
   if (doc.follow) editors.forEach((e, i) => { if (shown[i] === doc) toEnd(e); });
   activated();
+  followLogs();
 }
+let following = false;
 async function followLogs() {
+  if (following) return;
+  following = true;
   try {
     for (const doc of docs.filter((d) => d.follow)) {
-      if (doc.missing) { await D.checkDisk(); continue; }
       const views = editors.filter((e, i) => shown[i] === doc && atEnd(e));
-      if (await D.readNew(doc)) views.forEach((e) => { if (e.getModel() === doc.model) toEnd(e); });
+      if (await (doc.missing ? D.lookAgain(doc) : D.readNew(doc))) views.forEach((e) => { if (e.getModel() === doc.model) toEnd(e); });
     }
-  } finally { setTimeout(followLogs, 500); }
+  } finally {
+    following = false;
+    if (docs.some((d) => d.follow)) setTimeout(followLogs, 500);
+  }
 }
 
 // ---- commands and keys -------------------------------------------------
@@ -846,6 +689,8 @@ initMacros({
   // Takes the shortcut of a macro that is gone, or hands it to the macro's new name.
   dropKeys: (id, to) => { const { [id]: had, ...rest } = settings.keys; saveKeys(had && to ? { ...rest, [to]: had } : rest); },
 });
+initTabs({ current, other: () => (split ? shown[1 - pane] : null), show, open, newFile, focusEditor, changed: saveSoon, compareTabs, keysFor });
+initPickers({ current, set, act, activated, drawStatus, drawTheme, focusEditor });
 menuChanged = initMenubar({ commands, run: runCommand, focusEditor, editorFocused });
 const refreshKeys = bindKeys({ commands, run: runCommand, editorFocused, onChord: say });
 function saveKeys(keys) {
@@ -886,9 +731,12 @@ initSidebar({
   findIn: (path) => openFind('', path),
   compareFile,
   closeFolder: () => setFolder(null),
-  moved: (doc, path) => {
-    doc.path = path;
-    if (!doc.languageSet) monaco.editor.setModelLanguage(doc.model, D.languageFor(path));
+  // from and to: a file, or a folder with everything in it.
+  renamed: (from, to) => {
+    const moved = (path) => (D.within(path, from) ? to + path.slice(from.length) : path);
+    for (const doc of docs) if (D.within(doc.path, from)) D.setPath(doc, moved(doc.path));
+    for (const tab of D.closed) if (tab.path) tab.path = moved(tab.path);
+    recent = recent.map(moved);
     activated();
   },
   trashed: (path) => { for (const d of docs.filter((x) => D.within(x.path, path) && !D.isDirty(x))) D.remove(d); D.checkDisk(); },
@@ -905,6 +753,7 @@ initFind({
 
 let saveTimer = null;
 let restored = false;
+let lastSession = null;
 function saveSoon() {
   menuChanged();
   if (restored) saveTimer ??= setTimeout(saveSession, 600);
@@ -913,11 +762,18 @@ function saveSession() {
   clearTimeout(saveTimer);
   saveTimer = null;
   // Closed before the last session finished loading: keep the tabs still to come.
-  if (!restored) return api.saveSession({ ...session, tabs: [...docs.map(D.describeDoc), ...(session?.tabs || [])] });
+  if (!restored) return writeSession({ ...session, tabs: [...docs.map(D.describeDoc), ...(session?.tabs || [])] });
   shown.forEach((doc, i) => { if (doc) doc.views[i] = editors[i].saveViewState(); });
-  return api.saveSession({
+  return writeSession({
     tabs: docs.map(D.describeDoc), shown: shown.map((d) => d?.id ?? null), pane, split, folder: env.folder, expanded: expandedFolders(), recent, previewOn,
   });
+}
+async function writeSession(data) {
+  const text = JSON.stringify(data);
+  if (text === lastSession) return;
+  lastSession = text;
+  const r = await api.saveSession(text);
+  if (r?.error) lastSession = null;
 }
 
 api.onFlush(async () => {

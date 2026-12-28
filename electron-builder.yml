@@ -2,7 +2,7 @@ appId: com.winenotepad.app
 productName: Wine Notepad
 directories: { output: release, buildResources: build }
 files: [dist/**, package.json, "!node_modules/**"]
-afterPack: build/list-files.mjs
+afterPack: build/after-pack.mjs
 electronLanguages: [en-US, en]
 publish: { provider: github, releaseType: release }
 win:

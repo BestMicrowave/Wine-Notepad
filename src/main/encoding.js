@@ -1,3 +1,4 @@
+import { isUtf8 } from 'node:buffer';
 import iconv from 'iconv-lite';
 
 // id -> [iconv name, byte order mark]
@@ -33,12 +34,8 @@ export function detect(buf, hint) {
   if (buf.length >= 3 && startsWith(buf, [0xef, 0xbb, 0xbf])) return 'utf8bom';
   if (buf.length >= 2 && startsWith(buf, [0xff, 0xfe])) return 'utf16le';
   if (buf.length >= 2 && startsWith(buf, [0xfe, 0xff])) return 'utf16be';
-  try {
-    new TextDecoder('utf-8', { fatal: true }).decode(buf);
-    return 'utf8';
-  } catch {
-    return hint && ENCODINGS[hint] && !hint.startsWith('utf') ? hint : 'windows1252';
-  }
+  if (isUtf8(buf)) return 'utf8';
+  return hint && ENCODINGS[hint] && !hint.startsWith('utf') ? hint : 'windows1252';
 }
 
 export function decode(buf, id) {
@@ -47,7 +44,13 @@ export function decode(buf, id) {
 
 // False when some bytes have no meaning in this encoding, so saving would change them.
 export function isLossless(buf, id) {
-  return withoutMark(encode(decode(buf, id), id), id).equals(withoutMark(buf, id));
+  const bytes = withoutMark(buf, id);
+  return ENCODINGS[id][0] === 'utf8' ? isUtf8(bytes) : withoutMark(encode(decode(buf, id), id), id).equals(bytes);
+}
+
+// False when this encoding has no way to write some of the characters.
+export function canEncode(text, id) {
+  return ENCODINGS[id][0] === 'utf8' ? text.isWellFormed() : decode(encode(text, id), id) === text;
 }
 
 export function encode(text, id) {
