@@ -26,12 +26,15 @@ After that, Wine Notepad offers new versions itself. To look for one, choose **P
 * Bookmarks (`Ctrl+F2` to set one, `F2` for the next)
 * Sort lines, and remove duplicate lines, empty lines or trailing spaces
 * Change a file's encoding and line endings
-* Right-click a file and choose **Edit with Wine Notepad**
+* Right-click a file and choose **Edit with Wine Notepad**, or make it the default with **Preferences > Open .txt files by default**
+* Print (`Ctrl+Alt+P`)
 
 **For notes**
 
 * `Ctrl+Alt+N` starts a note that saves itself as you type, in `Documents\Wine Notepad`
-* Markdown preview (`Ctrl+Shift+M`)
+* `Ctrl+Alt+O` opens an earlier note
+* Markdown preview, with pictures (`Ctrl+Shift+M`)
+* Spell check for notes, Markdown and plain text, in US or UK English. Right-click an underlined word for suggestions, or press `F7` for the next one. It works offline.
 
 It doesn't have macros or plugins, and it can't open files larger than 64 MB.
 

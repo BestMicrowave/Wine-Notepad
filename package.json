@@ -1,7 +1,7 @@
 {
   "name": "wine-notepad",
   "productName": "Wine Notepad",
-  "version": "0.1.3",
+  "version": "0.1.4",
   "description": "A fast tabbed text editor and notepad",
   "author": "BestMicrowave",
   "repository": {
@@ -15,11 +15,13 @@
     "start": "node build.mjs && electron .",
     "lint": "eslint src test build.mjs",
     "test": "node --test test/unit.test.mjs",
-    "test:app": "install-electron && node build.mjs && node --test test/app.test.mjs test/safety.test.mjs",
+    "test:app": "install-electron && node build.mjs && node --test test/app.test.mjs test/safety.test.mjs test/everyday.test.mjs",
     "dist": "node build.mjs && electron-builder --win --x64 --publish never"
   },
   "devDependencies": {
     "@eslint/js": "^10.0.1",
+    "dictionary-en": "^4.0.0",
+    "dictionary-en-gb": "^3.0.0",
     "dompurify": "^3.5.2",
     "electron": "^45.8.2",
     "electron-builder": "^26.18.0",
@@ -30,6 +32,7 @@
     "iconv-lite": "^0.7.3",
     "marked": "^18.4.4",
     "monaco-editor": "^0.58.0",
+    "nspell": "^2.1.5",
     "playwright-core": "^1.66.1"
   }
 }

@@ -5,10 +5,14 @@ import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { open } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
+import nspell from 'nspell';
 import { decode, detect, encode, isBinary, isLossless } from '../src/main/encoding.js';
 import { replaceBytes } from '../src/main/files.js';
+import { picturePath } from '../src/main/pictures.js';
 import { keyName } from '../src/renderer/keys.js';
+import { EXTRA_WORDS } from '../src/shared/extra-words.js';
 import { makePaths } from '../src/shared/paths.js';
+import { codeBlocks, makeSpeller, wordsIn } from '../src/shared/spelling.js';
 import { fromBase64, lineTools, mapLines, toBase64 } from '../src/shared/text-tools.js';
 
 const o = (query, x = {}) => ({ query, regex: false, caseSensitive: false, wholeWord: false, ...x });
@@ -114,4 +118,51 @@ test('shortcuts on different keyboards', () => {
   assert.equal(press('2', 'Numpad2', 'a'), null);
   assert.equal(press('ArrowUp', 'ArrowUp', 'cs'), 'Ctrl+Shift+Up');
   assert.equal(press('F2', 'F2', 'c'), 'Ctrl+F2');
+});
+
+const spelled = (line, markdown) => wordsIn(line, markdown).map((w) => w.word);
+
+test('spell check picks out prose and leaves the rest', () => {
+  assert.deepEqual(spelled("Don't tell James's mum and/or dad"), ["Don't", 'tell', "James's", 'mum', 'and', 'or', 'dad']);
+  assert.deepEqual(spelled('See https://exmaple.com/abc or mail me@exmaple.com now'), ['See', 'or', 'mail', 'now']);
+  assert.deepEqual(spelled('Edit C:\\Usrs\\me and ./srcs/main and notez.txt here'), ['Edit', 'and', 'and', 'here']);
+  assert.deepEqual(spelled('NASA iPhone foo_barr abc123 Wi-Fi x'), []);
+  assert.deepEqual(spelled('привет wrld 你好'), ['wrld']);
+  assert.deepEqual(wordsIn('a teh cat'), [{ word: 'teh', at: 2 }, { word: 'cat', at: 6 }]);
+});
+
+test('spell check skips code and links in Markdown', () => {
+  assert.deepEqual(spelled('Run `npm instal` or [the gide](htp//x yz) <br clas="x"> &nbsp; end', true), ['Run', 'or', 'the', 'gide', 'end']);
+  const inCode = codeBlocks();
+  assert.deepEqual(['hi', '```js', 'cosnt x', '~~~', '```', 'bye', '~~~~', '```', '~~~', '~~~~~', 'end'].map(inCode),
+    [false, true, true, true, true, false, true, true, true, true, false]);
+});
+
+test('spelling and suggestions', () => {
+  for (const [name, right, wrong] of [['dictionary-en', 'color', 'colour'], ['dictionary-en-gb', 'colour', 'color']]) {
+    const read = (ext) => readFileSync(path.join('node_modules', name, `index.${ext}`), 'utf8');
+    const { isRight, suggest } = makeSpeller(nspell(read('aff'), read('dic')), EXTRA_WORDS);
+    for (const w of [right, 'Don’t', 'café', 'website’s', 'todo', 'YouTube', 'Tuesday']) assert.ok(isRight(w), w);
+    for (const w of [wrong, 'teh', 'recieve', 'definately']) assert.ok(!isRight(w), w);
+    assert.equal(suggest('teh')[0], 'the');
+    assert.equal(suggest('wierd')[0], 'weird');
+    assert.ok(suggest('dont').includes("don't"));
+    assert.ok(suggest('recieve').includes('receive'));
+  }
+});
+
+test('pictures in Markdown', () => {
+  const win = (src, dir = 'C:\\docs\\trip', root = '') => picturePath(src, dir, root, path.win32);
+  assert.equal(win('img/a.png'), 'C:\\docs\\trip\\img\\a.png');
+  assert.equal(win('../my%20photo.JPG?raw=true'), 'C:\\docs\\my photo.JPG');
+  assert.equal(win('D:%5Cpics%5Ca.png'), 'D:\\pics\\a.png');
+  assert.equal(win('file:///D:/pics/a%20b.png'), 'D:\\pics\\a b.png');
+  assert.equal(win('/img/a.png', 'C:\\proj\\docs', 'C:\\proj'), 'C:\\proj\\img\\a.png');
+  assert.equal(win('a.png', ''), null);
+  assert.equal(win('secrets.txt'), null);
+  assert.equal(win('100%.png'), null);
+  // Other computers are off limits, unless the document came from there.
+  for (const src of ['\\\\evil\\share\\a.png', '//evil/share/a.png', '%5C%5Cevil%5Cshare%5Ca.png', 'file://evil/share/a.png', '\\\\?\\UNC\\evil\\share\\a.png']) assert.equal(win(src), null, src);
+  assert.equal(win('a.png', '\\\\nas\\home\\notes'), '\\\\nas\\home\\notes\\a.png');
+  assert.equal(win('\\\\evil\\share\\a.png', '\\\\nas\\home\\notes'), null);
 });

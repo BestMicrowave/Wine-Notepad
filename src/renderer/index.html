@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; worker-src 'self' blob:; style-src 'self' 'unsafe-inline'; font-src 'self' data:; img-src 'self' data: https:; connect-src 'self'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; worker-src 'self' blob:; style-src 'self' 'unsafe-inline'; font-src 'self' data:; img-src 'self' app://picture data: https:; connect-src 'self'">
 <title>Wine Notepad</title>
 <link rel="stylesheet" href="app.css">
 </head>
@@ -23,7 +23,7 @@
     <div id="panes">
       <div class="pane" id="pane0"></div>
       <div class="pane" id="pane1" hidden></div>
-      <article id="preview" hidden></article>
+      <article id="preview" class="markdown" hidden></article>
       <div id="empty" hidden></div>
     </div>
     <section id="search" hidden>
@@ -46,6 +46,7 @@
 <dialog id="palette"><input id="p-input" spellcheck="false" aria-label="Search"><div id="p-list" role="listbox"></div></dialog>
 <dialog id="ask"><h2 id="ask-title"></h2><p id="ask-text"></p><input id="ask-input" spellcheck="false" hidden><div id="ask-buttons"></div></dialog>
 <div id="menu" class="menu" role="menu" hidden></div>
+<div id="print"></div>
 <script type="module" src="app.js"></script>
 </body>
 </html>

@@ -30,6 +30,8 @@ contextBridge.exposeInMainWorld('api', {
   replace: invoke('search:replace'),
   readClipboard: invoke('clipboard:read'),
   setChrome: invoke('window:chrome'),
+  print: invoke('window:print'),
+  defaultApps: invoke('window:default-apps'),
   fullscreen: invoke('window:fullscreen'),
   quit: invoke('window:quit'),
   flushed: invoke('window:flushed'),

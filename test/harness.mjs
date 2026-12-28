@@ -58,6 +58,7 @@ export function makeApp() {
     // Not app.process(): on Windows that is the shell Playwright starts the app from.
     kill: () => ended(() => process.kill(pid, 'SIGKILL')),
     async dispose() { await app?.close().catch(() => {}); rmSync(root, { recursive: true, force: true }); },
+    evaluate: (fn) => app.evaluate(fn),
     stub: (name, value) => app.evaluate(({ dialog }, [n, v]) => { dialog[n] = async () => v; }, [name, value]),
     key: (k) => page.keyboard.press(k),
     type: (t) => page.keyboard.type(t),

@@ -7,6 +7,7 @@ import path from 'node:path';
 import { decode, detect } from './encoding.js';
 import { readText, writeText } from './files.js';
 import { migrate } from './migrate.js';
+import { picturePath } from './pictures.js';
 import { initUpdates } from './updates.js';
 import { walk } from './walk.js';
 
@@ -24,7 +25,7 @@ let afterFlush = null;
 if (process.platform === 'win32') app.setAppUserModelId('com.winenotepad.app');
 if (!app.requestSingleInstanceLock()) app.exit(0);
 
-// There is no spell check, and Electron would fetch a dictionary from Google for it.
+// The app has its own spell check. Electron's would fetch a dictionary from Google.
 app.on('session-created', (session) => {
   session.setSpellCheckerLanguages([]);
   session.setSpellCheckerEnabled(false);
@@ -141,8 +142,12 @@ app.on('window-all-closed', async () => {
 app.whenReady().then(() => {
   Menu.setApplicationMenu(null);
   protocol.handle('app', (request) => {
-    const file = path.normalize(path.join(RENDERER, decodeURIComponent(new URL(request.url).pathname)));
-    if (!file.startsWith(RENDERER + path.sep)) return new Response('Not found', { status: 404 });
+    const url = new URL(request.url);
+    const file = url.host === 'picture'
+      ? picturePath(...['src', 'dir', 'root'].map((name) => url.searchParams.get(name) || ''))
+      : path.normalize(path.join(RENDERER, decodeURIComponent(url.pathname)));
+    const allowed = file && (url.host === 'picture' || file.startsWith(RENDERER + path.sep));
+    if (!allowed) return new Response('Not found', { status: 404 });
     return net.fetch(pathToFileURL(file).toString()).catch(() => new Response('Not found', { status: 404 }));
   });
   try {
@@ -183,7 +188,10 @@ handle('boot', async () => {
   ready = true;
   const open = describe(pendingPaths);
   pendingPaths = [];
-  return { session: saved, settings, backups, open, notesDir: notesDir(), version: app.getVersion(), migrationError };
+  return {
+    session: saved, settings, backups, open, migrationError,
+    notesDir: notesDir(), version: app.getVersion(), language: app.getPreferredSystemLanguages()[0] || 'en-US',
+  };
 });
 handle('session:save', (data) => writeAtomic(userFile('session.json'), JSON.stringify(data)));
 handle('settings:save', (data) => writeAtomic(userFile('settings.json'), JSON.stringify(data, null, 2)));
@@ -293,6 +301,12 @@ handle('window:chrome', ({ dark, color, symbolColor }) => {
   nativeTheme.themeSource = dark ? 'dark' : 'light';
   win.setTitleBarOverlay?.({ color, symbolColor, height: 34 });
 });
+// Resolves once Windows' print window has closed. Changing your mind is not an error.
+handle('window:print', (title) => new Promise((resolve) => {
+  win.webContents.print({ header: title }, (ok, reason) => resolve(ok || /cancel/i.test(reason) ? {} : { error: reason }));
+}));
+// Windows only lets people choose their default apps themselves. The name is the one build/installer.nsh registers.
+handle('window:default-apps', () => shell.openExternal(`ms-settings:defaultapps?registeredAppUser=${encodeURIComponent(app.getName())}`));
 handle('window:fullscreen', () => win.setFullScreen(!win.isFullScreen()));
 handle('window:quit', () => win.close());
 handle('window:flushed', () => {

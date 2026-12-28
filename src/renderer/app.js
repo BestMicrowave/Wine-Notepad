@@ -1,12 +1,13 @@
 import * as monaco from 'monaco-editor';
-import { marked } from 'marked';
-import DOMPurify from 'dompurify';
 import './style.css';
 import { applyTheme, THEMES } from './themes.js';
 import { $, ask, el, openPalette, say, showMenu } from './ui.js';
 import * as D from './docs.js';
 import { drawTree, expandedFolders, initSidebar, markActive, renamePath, setExpanded } from './sidebar.js';
 import { initFind, openFind } from './find.js';
+import { toHtml } from './markdown.js';
+import { printDocument } from './printing.js';
+import { initSpelling, nextMistake, pickSpelling, recheck, spellingOn, watchEditor } from './spelling.js';
 import { bindKeys, keysOf } from './keys.js';
 import { initMenubar } from './menubar.js';
 import { checkForUpdates, initUpdates } from './updates.js';
@@ -47,6 +48,10 @@ const editorOptions = () => ({
   lineNumbers: settings.lineNumbers ? 'on' : 'off',
 });
 const editors = [];
+initSpelling({
+  editors, settings, set, focusEditor: () => focusEditor(), ed: () => ed(),
+  systemLanguage: boot.language, pathOf: (model) => docs.find((d) => d.model === model)?.path,
+}, $('panes'));
 const shown = [null, null]; // document in each pane
 let pane = 0;
 let split = false;
@@ -65,6 +70,7 @@ function makeEditor(i) {
     if (e.target.type === monaco.editor.MouseTargetType.GUTTER_GLYPH_MARGIN) toggleBookmark(shown[i], e.target.position.lineNumber);
   });
   editors[i] = editor;
+  watchEditor(editor);
 }
 makeEditor(0);
 
@@ -301,7 +307,7 @@ function drawPreview() {
   const doc = current();
   const visible = previewOn && doc?.model.getLanguageId() === 'markdown';
   $('preview').hidden = !visible;
-  if (visible) $('preview').innerHTML = DOMPurify.sanitize(marked.parse(doc.model.getValue()), { FORBID_TAGS: ['style', 'form', 'input', 'button'], FORBID_ATTR: ['style', 'id', 'class'] });
+  if (visible) $('preview').innerHTML = toHtml(doc.model.getValue(), doc.path ? D.dirName(doc.path) : env.folder || '', D.within(doc.path, env.folder) ? env.folder : '');
 }
 $('preview').addEventListener('click', (e) => {
   const link = e.target.closest('a');
@@ -314,6 +320,16 @@ function togglePreview() {
   if (!previewOn && doc && doc.model.getLanguageId() !== 'markdown') return say('Preview works on Markdown files and notes. Set the language to Markdown to use it here.');
   previewOn = !previewOn;
   drawPreview();
+}
+
+function print() {
+  const doc = current();
+  if (!doc) return;
+  printDocument({
+    title: D.title(doc), text: doc.model.getValue(), tabSize: doc.model.getOptions().tabSize,
+    numbered: settings.lineNumbers && !['plaintext', 'markdown'].includes(doc.model.getLanguageId()),
+    preview: !$('preview').hidden && $('preview'),
+  });
 }
 
 function toggleSplit() {
@@ -495,6 +511,13 @@ function gotoAnything(value = '') {
   folderFiles().then((list) => { files = list; if (list.length) palette.refresh(); });
   api.notes().then((list) => { if (list.length) { notes = list; palette.refresh(); } });
 }
+async function openNote() {
+  const notes = await api.notes();
+  if (notes.error) return say(`Couldn't list your notes. ${notes.error}`);
+  const day = new Intl.DateTimeFormat([], { dateStyle: 'medium', timeStyle: 'short' });
+  const items = notes.map((n) => ({ label: n.title, detail: n.mtime ? day.format(n.mtime) : '', run: () => open(n.path) }));
+  openPalette((query) => ({ query, items, empty: notes.length ? 'No note matches.' : 'You have no notes yet. Press Ctrl+Alt+N to start one.' }), { placeholder: 'Open a note', oncancel: focusEditor });
+}
 function jump(line, column = 1) {
   const doc = current();
   if (!doc) return;
@@ -516,11 +539,13 @@ const commands = [
   c('File', 'New file', 'Ctrl+N', newFile),
   c('File', 'New note', 'Ctrl+Alt+N', newNote),
   c('File', 'Open file…', 'Ctrl+O', async () => { const list = await api.openDialog(); if (!list.error) openMany(list.map((path) => ({ path }))); }),
+  c('File', 'Open note…', 'Ctrl+Alt+O', openNote),
   c('File', 'Open folder…', 'Ctrl+Shift+O', () => openFolder()),
   c('File', 'Close folder', null, () => setFolder(null), { divider: true }),
   c('File', 'Save', 'Ctrl+S', () => current() && D.save(current())),
   c('File', 'Save as…', 'Ctrl+Shift+S', () => current() && D.save(current(), { as: true })),
   c('File', 'Save all', 'Ctrl+Alt+S', async () => { for (const d of [...docs]) if (D.isDirty(d) && !(await D.save(d))) return; }, { divider: true }),
+  c('File', 'Print…', 'Ctrl+Alt+P', print, { divider: true }),
   c('File', 'Close tab', ['Ctrl+W', 'Ctrl+F4'], () => current() && D.close(current())),
   c('File', 'Close all tabs', null, () => closeAll(docs)),
   c('File', 'Reopen closed tab', 'Ctrl+Shift+T', reopenClosed, { divider: true }),
@@ -585,6 +610,8 @@ const commands = [
   ...Array.from({ length: 9 }, (_, i) => c('Go', `Tab ${i + 1}`, `Alt+${i + 1}`, () => docs[i] && show(docs[i]), { hidden: true })),
 
   c('Tools', 'Command palette…', ['Ctrl+Shift+P', 'F1'], () => commandPalette(), { divider: true }),
+  c('Tools', 'Check spelling', null, () => { set('spelling', !spellingOn()); recheck(0); }, { on: spellingOn }),
+  c('Tools', 'Next misspelled word', 'F7', nextMistake, { divider: true }),
   c('Tools', 'Sort lines A to Z', 'F9', lineTool(lineTools.sortUp), editorOnly),
   c('Tools', 'Sort lines Z to A', null, lineTool(lineTools.sortDown)),
   c('Tools', 'Reverse lines', null, lineTool(lineTools.reverse)),
@@ -605,16 +632,26 @@ const commands = [
   c('Preferences', 'Language…', null, pickLanguage),
   c('Preferences', 'Indentation…', null, pickIndent),
   c('Preferences', 'Encoding…', null, pickEncoding, { divider: true }),
+  c('Preferences', 'Spelling…', null, pickSpelling),
+  c('Preferences', 'Open .txt files by default…', null, makeDefault, { divider: true, hidden: api.platform !== 'win32' }),
   c('Preferences', 'Check for updates…', null, () => checkForUpdates(boot.version)),
   c('Preferences', `About ${APP_NAME}`, null, () => ask({ title: `${APP_NAME} ${boot.version}`, text: `Notes are kept in\n${env.notesDir}` })),
 ];
 const selectedText = () => { const s = current() && ed().getSelection(); return s && s.startLineNumber === s.endLineNumber ? current().model.getValueInRange(s) : ''; };
+async function makeDefault() {
+  const go = await ask({
+    title: `Open .txt files with ${APP_NAME}`,
+    text: `Windows asks you to choose this yourself. In the settings that open, find ${APP_NAME}, click .txt, choose ${APP_NAME} and click Set default.`,
+    buttons: ['Open settings', 'Cancel'],
+  });
+  if (go === 0) api.defaultApps();
+}
 async function openFolder() { const path = await api.folderDialog(); if (path && !path.error) showFolder(path); }
 
 initMenubar(commands, focusEditor);
 bindKeys(commands, editorFocused, say);
 
-$('empty').append(...['New file', 'New note', 'Open file…', 'Open folder…', 'Command palette…'].map((name) => {
+$('empty').append(...['New file', 'New note', 'Open file…', 'Open note…', 'Open folder…', 'Command palette…'].map((name) => {
   const cmd = commands.find((x) => x.title === name);
   return el('button', { onclick: cmd.run }, cmd.title.replace('…', ''), el('kbd', {}, keysOf(cmd)));
 }));

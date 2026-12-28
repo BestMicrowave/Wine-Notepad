@@ -1,4 +1,5 @@
 * { box-sizing: border-box; }
+:root { --wrong: #e5534b; }
 [hidden] { display: none !important; }
 html, body { height: 100%; margin: 0; overflow: hidden; }
 body { display: flex; flex-direction: column; background: var(--frame); color: var(--text); font: 13px/1.4 "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif; user-select: none; }
@@ -59,15 +60,15 @@ button { background: none; border: 0; padding: 0; }
 .pane { flex: 1 1 0; min-width: 0; }
 .pane + .pane, #preview { border-left: 1px solid var(--line); }
 #preview { flex: 1 1 0; min-width: 0; overflow: auto; padding: 16px 28px 40px; font-size: 15px; line-height: 1.6; user-select: text; }
-#preview > * { max-width: 72ch; }
-#preview h1, #preview h2, #preview h3 { line-height: 1.25; margin: 1.3em 0 .5em; }
-#preview a { color: var(--accent); }
-#preview img { max-width: 100%; }
-#preview pre { background: var(--frame); padding: 12px 14px; border-radius: 6px; overflow: auto; }
-#preview code { font-family: "Cascadia Mono", Consolas, monospace; font-size: .92em; }
-#preview table { border-collapse: collapse; }
-#preview th, #preview td { border: 1px solid var(--line); padding: 5px 10px; }
-#preview blockquote { margin-left: 0; padding-left: 14px; border-left: 2px solid var(--line); color: var(--dim); }
+.markdown > * { max-width: 72ch; }
+.markdown h1, .markdown h2, .markdown h3 { line-height: 1.25; margin: 1.3em 0 .5em; }
+.markdown a { color: var(--accent); }
+.markdown img { max-width: 100%; }
+.markdown pre { background: var(--frame); padding: 12px 14px; border-radius: 6px; overflow: auto; }
+.markdown code { font-family: "Cascadia Mono", Consolas, monospace; font-size: .92em; }
+.markdown table { border-collapse: collapse; }
+.markdown th, .markdown td { border: 1px solid var(--line); padding: 5px 10px; }
+.markdown blockquote { margin-left: 0; padding-left: 14px; border-left: 2px solid var(--line); color: var(--dim); }
 #empty { position: absolute; inset: 0; background: var(--bg); display: flex; flex-direction: column; justify-content: center; align-items: center; gap: 2px; z-index: 4; }
 #empty button { display: flex; justify-content: space-between; width: 270px; padding: 7px 12px; border-radius: 5px; }
 #empty button:hover { background: var(--raised); }
@@ -127,3 +128,22 @@ dialog::backdrop { background: transparent; }
 .menu button.checked::before { content: "✓"; position: absolute; left: 9px; }
 .menu .keys { margin-left: auto; color: var(--dim); }
 .menu hr { border: 0; border-top: 1px solid var(--line); margin: 5px 4px; }
+
+.misspelled { text-decoration: underline wavy var(--wrong) 1px; text-decoration-skip-ink: none; text-underline-offset: 3px; }
+
+#print { display: none; }
+@media print {
+  :root { color-scheme: light !important; }
+  html, body { height: auto; overflow: visible; display: block; background: none; }
+  body > * { display: none !important; }
+  #print { display: block !important; --text: #000; --dim: #444; --line: #bbb; --frame: #f4f4f4; --accent: #000; color: #000; }
+  #print .lines { counter-reset: line; font: 9.5pt/1.4 "Cascadia Mono", Consolas, "DejaVu Sans Mono", monospace; }
+  #print .lines div { white-space: pre-wrap; overflow-wrap: anywhere; min-height: 1.4em; }
+  #print .numbered div { position: relative; padding-left: 5ch; counter-increment: line; }
+  #print .numbered div::before { content: counter(line); position: absolute; left: 0; width: 4ch; text-align: right; color: #777; }
+  #print.markdown { font: 11pt/1.5 "Segoe UI", system-ui, sans-serif; }
+  #print.markdown > * { max-width: none; }
+  #print.markdown pre { white-space: pre-wrap; border: 1px solid #ccc; }
+  #print.markdown :is(img, tr, pre, blockquote) { break-inside: avoid; }
+  #print.markdown :is(h1, h2, h3) { break-after: avoid; }
+}
