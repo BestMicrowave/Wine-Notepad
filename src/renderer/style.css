@@ -53,11 +53,15 @@ button { background: none; border: 0; padding: 0; }
 .tab.dirty .close:not(:hover)::before { content: ""; display: inline-block; width: 8px; height: 8px; border-radius: 50%; background: var(--accent); vertical-align: middle; }
 .tab.drop::before { content: ""; position: absolute; left: 0; top: 6px; bottom: 6px; width: 2px; background: var(--accent); }
 #new-tab { margin: 0 6px; }
+.tab.pinned { min-width: 0; padding-left: 10px; }
+.tab .pin { width: 20px; height: 20px; margin-left: 4px; border-radius: 4px; color: var(--accent); display: grid; place-items: center; }
+.tab .pin:hover { background: var(--raised); }
+.tab.pinned.dirty .name { font-style: italic; }
 
 .notice { display: flex; align-items: center; gap: 8px; padding: 7px 14px; background: var(--raised); border-bottom: 1px solid var(--line); }
 .notice span { flex: 1; }
 #panes { flex: 1; min-height: 0; display: flex; position: relative; }
-.pane { flex: 1 1 0; min-width: 0; }
+.pane { flex: 1 1 0; min-width: 0; isolation: isolate; }
 .pane + .pane, #preview { border-left: 1px solid var(--line); }
 #preview { flex: 1 1 0; min-width: 0; overflow: auto; padding: 16px 28px 40px; font-size: 15px; line-height: 1.6; user-select: text; }
 .markdown > * { max-width: 72ch; }
@@ -69,6 +73,14 @@ button { background: none; border: 0; padding: 0; }
 .markdown table { border-collapse: collapse; }
 .markdown th, .markdown td { border: 1px solid var(--line); padding: 5px 10px; }
 .markdown blockquote { margin-left: 0; padding-left: 14px; border-left: 2px solid var(--line); color: var(--dim); }
+#preview li:has(> input, > p > input), #print li:has(> input, > p > input) { list-style: none; margin-left: -1.4em; }
+#preview input { accent-color: var(--accent); width: 15px; height: 15px; margin: 0 5px 0 0; vertical-align: -2px; }
+#compare { position: absolute; inset: 0; z-index: 3; display: flex; flex-direction: column; background: var(--bg); }
+#cmp-bar { display: flex; align-items: center; gap: 6px; padding: 6px 8px 6px 14px; background: var(--raised); border-bottom: 1px solid var(--line); }
+#cmp-count { flex: 1; }
+#cmp-names { display: grid; grid-template-columns: 1fr 1fr; padding: 5px 0; color: var(--dim); border-bottom: 1px solid var(--line); }
+#cmp-names span { padding: 0 14px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#cmp-editor { flex: 1; min-height: 0; }
 #empty { position: absolute; inset: 0; background: var(--bg); display: flex; flex-direction: column; justify-content: center; align-items: center; gap: 2px; z-index: 4; }
 #empty button { display: flex; justify-content: space-between; width: 270px; padding: 7px 12px; border-radius: 5px; }
 #empty button:hover { background: var(--raised); }
@@ -87,6 +99,7 @@ button { background: none; border: 0; padding: 0; }
 #s-word { text-decoration: underline; }
 .btn { padding: 5px 13px; border-radius: 5px; background: var(--raised); border: 1px solid var(--line); white-space: nowrap; }
 .btn:hover { border-color: var(--dim); }
+.btn:disabled { opacity: .45; }
 .btn.primary { background: var(--accent); border-color: var(--accent); color: var(--onAccent); }
 #s-status { padding: 0 12px 5px; color: var(--dim); }
 #s-results { overflow: auto; flex: 1; }
@@ -122,11 +135,28 @@ dialog::backdrop { background: transparent; }
 #ask-input { width: 100%; margin-bottom: 16px; padding: 7px 10px; background: var(--bg); border: 1px solid var(--line); border-radius: 5px; }
 #ask-buttons { display: flex; justify-content: flex-end; gap: 8px; }
 
+#keys { width: min(680px, 92vw); padding: 18px 20px; }
+#keys[open] { display: flex; flex-direction: column; gap: 10px; }
+#keys h2 { margin: 0; font-size: 16px; font-weight: 600; }
+#keys-filter { padding: 7px 10px; background: var(--bg); border: 1px solid var(--line); border-radius: 5px; }
+#keys-list { height: min(430px, 55vh); overflow: auto; }
+#keys-buttons { display: flex; justify-content: flex-end; gap: 8px; }
+.k-row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; min-height: 34px; padding: 3px 8px; border-radius: 5px; }
+.k-row:hover, .k-row.editing { background: color-mix(in srgb, var(--dim) 12%, transparent); }
+.k-row .btn { padding: 2px 10px; }
+.k-name { flex: 1; min-width: 200px; }
+.k-keys { color: var(--dim); }
+.k-press { min-width: 190px; padding: 3px 10px; text-align: center; background: var(--bg); border: 1px solid var(--accent); border-radius: 5px; }
+.k-note { flex-basis: 100%; color: var(--accent); }
+.k-note:empty { display: none; }
+
 .menu { position: fixed; z-index: 100; min-width: 230px; max-height: calc(100vh - 50px); overflow: auto; padding: 5px; background: var(--raised); border: 1px solid var(--line); border-radius: 7px; box-shadow: 0 8px 28px #0006; }
 .menu button { display: flex; gap: 28px; width: 100%; padding: 4px 10px 4px 26px; border-radius: 4px; text-align: left; position: relative; }
 .menu button:focus { background: var(--select); outline: 0; }
 .menu button.checked::before { content: "✓"; position: absolute; left: 9px; }
-.menu .keys { margin-left: auto; color: var(--dim); }
+.menu .label { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.menu .keys { margin-left: auto; color: var(--dim); white-space: nowrap; }
+#submenu { max-width: 460px; }
 .menu hr { border: 0; border-top: 1px solid var(--line); margin: 5px 4px; }
 
 .misspelled { text-decoration: underline wavy var(--wrong) 1px; text-decoration-skip-ink: none; text-underline-offset: 3px; }

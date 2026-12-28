@@ -2,6 +2,7 @@
 import { mkdir, open, readFile, stat, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { decode, detect, encode, ENCODINGS, isBinary, isLossless } from './encoding.js';
+import { endOf } from './tail.js';
 
 const MAX_OPEN = 64 * 1024 * 1024;
 
@@ -14,7 +15,7 @@ export async function readText(file, { force, hint } = {}) {
   const forced = force && ENCODINGS[force] ? force : null;
   if (!forced && isBinary(buf)) return { error: 'It is a binary file, not text.' };
   const encoding = forced || detect(buf, hint);
-  return { text: decode(buf, encoding), encoding, mtime: info.mtimeMs, damaged: !isLossless(buf, encoding) };
+  return { text: decode(buf, encoding), encoding, mtime: info.mtimeMs, damaged: !isLossless(buf, encoding), size: buf.length, end: endOf(buf) };
 }
 
 export async function writeText(file, text, encoding) {

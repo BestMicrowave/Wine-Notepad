@@ -2,8 +2,9 @@
 import { $, closeMenu, el, showMenu } from './ui.js';
 import { keysOf } from './keys.js';
 
-export function initMenubar(commands, focusEditor) {
-  const groups = [...new Set(commands.map((c) => c.group))];
+// commands(): the list as it is now.
+export function initMenubar({ commands, run, focusEditor }) {
+  const groups = [...new Set(commands().map((c) => c.group))];
   const bar = $('menubar');
   let openAt = -1;
 
@@ -11,9 +12,9 @@ export function initMenubar(commands, focusEditor) {
     const at = (i + groups.length) % groups.length;
     const button = bar.children[at];
     const items = [];
-    for (const c of commands) {
+    for (const c of commands()) {
       if (c.group !== groups[at] || c.hidden) continue;
-      items.push({ label: c.title, keys: keysOf(c), checked: c.on?.(), run: c.run });
+      items.push({ label: c.label?.() ?? c.title, keys: keysOf(c), checked: c.on?.(), run: () => run(c), items: c.items?.() });
       if (c.divider) items.push(null);
     }
     const box = button.getBoundingClientRect();

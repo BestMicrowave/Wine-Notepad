@@ -22,7 +22,8 @@ export const THEMES = {
   },
 };
 
-export function applyTheme(monaco, name) {
+// system: the light or dark mode of Windows picked this theme.
+export function applyTheme(monaco, name, system = false) {
   const { dark, ui, code } = THEMES[name];
   for (const [key, value] of Object.entries(ui)) document.documentElement.style.setProperty(`--${key}`, value);
   document.documentElement.style.colorScheme = dark ? 'dark' : 'light';
@@ -45,10 +46,12 @@ export function applyTheme(monaco, name) {
       'input.background': ui.bg, 'input.foreground': ui.text, 'input.border': ui.line, 'focusBorder': ui.accent, 'inputOption.activeBackground': `${ui.accent}40`,
       'editor.findMatchBackground': `${ui.accent}70`, 'editor.findMatchHighlightBackground': `${ui.accent}38`,
       'editorBracketMatch.border': ui.accent, 'editorBracketMatch.background': '#00000000', 'editorGutter.background': ui.bg, 'minimap.background': ui.bg,
+      'diffEditor.insertedTextBackground': dark ? '#6cc07a40' : '#2f9e4433', 'diffEditor.insertedLineBackground': dark ? '#6cc07a1c' : '#2f9e4417',
+      'diffEditor.removedTextBackground': dark ? '#f0686840' : '#e0313130', 'diffEditor.removedLineBackground': dark ? '#f068681c' : '#e0313114', 'diffEditor.diagonalFill': `${ui.dim}30`,
       'scrollbar.shadow': '#00000000', 'editorOverviewRuler.border': '#00000000', 'editorStickyScroll.background': ui.bg,
       'editorBracketHighlight.foreground1': code.op, 'editorBracketHighlight.foreground2': code.op, 'editorBracketHighlight.foreground3': code.op,
     },
   });
   monaco.editor.setTheme('current');
-  window.api.setChrome({ dark, color: ui.frame, symbolColor: ui.text });
+  window.api.setChrome({ dark, system, color: ui.frame, symbolColor: ui.text });
 }

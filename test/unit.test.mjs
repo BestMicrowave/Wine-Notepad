@@ -7,8 +7,10 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import nspell from 'nspell';
 import { decode, detect, encode, isBinary, isLossless } from '../src/main/encoding.js';
-import { replaceBytes } from '../src/main/files.js';
+import { readText, replaceBytes } from '../src/main/files.js';
+import { makeHistory } from '../src/main/history.js';
 import { picturePath } from '../src/main/pictures.js';
+import { readAdded, wholeCharacters } from '../src/main/tail.js';
 import { keyName } from '../src/renderer/keys.js';
 import { EXTRA_WORDS } from '../src/shared/extra-words.js';
 import { makePaths } from '../src/shared/paths.js';
@@ -165,4 +167,67 @@ test('pictures in Markdown', () => {
   for (const src of ['\\\\evil\\share\\a.png', '//evil/share/a.png', '%5C%5Cevil%5Cshare%5Ca.png', 'file://evil/share/a.png', '\\\\?\\UNC\\evil\\share\\a.png']) assert.equal(win(src), null, src);
   assert.equal(win('a.png', '\\\\nas\\home\\notes'), '\\\\nas\\home\\notes\\a.png');
   assert.equal(win('\\\\evil\\share\\a.png', '\\\\nas\\home\\notes'), null);
+});
+
+test('history keeps every save, but thins out what a file saves by itself', async () => {
+  const root = mkdtempSync(path.join(tmpdir(), 'history-'));
+  try {
+    const history = makeHistory(path.join(root, 'kept'), { ignoreCase: true });
+    const file = path.join(root, 'A.txt');
+    const texts = async () => Promise.all((await history.list(file)).map(async (v) => (await history.read(file, v.time)).text));
+    const minute = 60000;
+    await history.keep(file, [{ text: 'by hand', time: 0 }], 'utf8');
+    await history.keep(file, [{ text: 'by hand', time: 1, found: true }, { text: 'by hand 2', time: minute }], 'utf8');
+    assert.deepEqual(await texts(), ['by hand 2', 'by hand']);
+    let text = 'by hand 2';
+    for (let i = 1; i <= 60; i++) {
+      const before = text;
+      text += ` ${i}`;
+      await history.keep(file, [{ text: before, time: 0, found: true }, { text, time: minute * (1 + i / 4), auto: true }], 'utf8');
+    }
+    const kept = await history.list(file);
+    assert.equal((await texts())[0], text, 'the newest is always there');
+    assert.ok(kept.length >= 4 && kept.length <= 7, `kept ${kept.length} of 62`);
+    // Losing a lot of text at once keeps what was there.
+    await history.keep(file, [{ text: 'x', time: minute * 17, auto: true }], 'utf8');
+    assert.deepEqual((await texts()).slice(0, 2), ['x', text]);
+    // Windows does not tell names apart by case.
+    assert.equal((await history.list(file.toUpperCase())).length, kept.length + 1);
+    assert.deepEqual((await history.gone()).map((f) => f.path), [file]);
+    await history.renamed(file, path.join(root, 'B.txt'));
+    assert.deepEqual([(await history.list(file)).length, (await history.gone())[0].path], [0, path.join(root, 'B.txt')]);
+    for (let i = 0; i < 130; i++) await history.keep(file, [{ text: `save ${i}`, time: i }], 'utf8');
+    assert.deepEqual([(await history.list(file)).length, (await texts())[0]], [100, 'save 129']);
+    await makeHistory(path.join(root, 'kept'), { room: 500 }).prune();
+    assert.ok((await history.list(file)).length < 20);
+    await history.forget(file);
+    assert.equal((await history.list(file)).length, 0);
+  } finally { rmSync(root, { recursive: true, force: true }); }
+});
+test('following a file reads only what was added, and notices a new file', async () => {
+  const root = mkdtempSync(path.join(tmpdir(), 'tail-'));
+  try {
+    const file = path.join(root, 'app.log');
+    for (const encoding of ['utf8', 'utf16le', 'windows1252', 'shiftjis']) {
+      writeFileSync(file, encode('one\n', encoding));
+      let at = await readText(file, { force: encoding });
+      const all = encode('one\ntwo é\nthree\n'.replace('é', encoding === 'shiftjis' ? 'あ' : 'é'), encoding);
+      let added = '';
+      // One byte at a time, so every character is cut in two at some point.
+      for (let n = at.size + 1; n <= all.length; n++) {
+        writeFileSync(file, all.subarray(0, n));
+        const next = await readAdded(file, { ...at, encoding });
+        added += next.text;
+        at = next;
+      }
+      assert.equal(`one\n${added}`, decode(all, encoding), encoding);
+    }
+    const at = await readText(file, { force: 'utf8' });
+    writeFileSync(file, 'a different file that is longer than before');
+    assert.deepEqual(await readAdded(file, { ...at, encoding: 'utf8' }), { again: true });
+    writeFileSync(file, 'x');
+    assert.deepEqual(await readAdded(file, { ...at, encoding: 'utf8' }), { again: true });
+  } finally { rmSync(root, { recursive: true, force: true }); }
+  assert.equal(wholeCharacters(Buffer.from('a😀').subarray(0, 4), 'utf8').length, 1);
+  assert.equal(wholeCharacters(Buffer.alloc(0), 'utf8').length, 0);
 });

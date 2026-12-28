@@ -11,6 +11,8 @@ export const env = { notesDir: '', settings: null };
 
 export const { samePath, baseName, dirName, join, within, relative } = makePaths(api.platform === 'win32');
 export const isNote = (doc) => within(doc.path, env.notesDir);
+// Notes always save themselves, and other files do while Auto save is on.
+export const savesItself = (doc) => !!doc.path && (isNote(doc) || env.settings.autoSave) && !(doc.conflict || doc.missing || doc.damaged || doc.unsaved);
 
 const EXTRA = {
   toml: 'ini', cfg: 'ini', conf: 'ini', env: 'ini', reg: 'ini', editorconfig: 'ini', log: 'plaintext', txt: 'plaintext',
@@ -43,7 +45,7 @@ export const isDirty = (doc) => (doc.path ? doc.missing || isEdited(doc) : doc.m
 const isBlankNote = (doc) => isNote(doc) && doc.mtime === 0 && !doc.model.getValueLength();
 export const findPath = (path) => docs.find((d) => samePath(d.path, path));
 
-function build({ id = crypto.randomUUID(), path = null, text = '', encoding = 'utf8', mtime = 0, language, eol, damaged = false }) {
+function build({ id = crypto.randomUUID(), path = null, text = '', encoding = 'utf8', mtime = 0, language, eol, damaged = false, size, end, pinned = false }) {
   const model = monaco.editor.createModel(text, language || languageFor(path));
   if (eol) model.setEOL(eol === 'CRLF' ? 1 : 0);
   else if (!/[\r\n]/.test(text)) model.setEOL(api.platform === 'win32' ? 1 : 0);
@@ -55,8 +57,11 @@ function build({ id = crypto.randomUUID(), path = null, text = '', encoding = 'u
     diskEncoding: encoding, // what the file holds now
     readAs: null, // set when the user picked how to read it
     savedVersion: model.getAlternativeVersionId(), missing: false, conflict: false, busy: false, saves: 0, hasBackup: false,
+    unsaved: false, // the last try to save it by itself failed
+    pinned,
+    follow: false, size, end, // for reading only what is added to a log
   };
-  model.onDidChangeContent(() => { scheduleBackup(doc); scheduleNote(doc); hooks.changed(doc); });
+  model.onDidChangeContent(() => { scheduleBackup(doc); saveLater(doc); hooks.changed(doc); });
   return doc;
 }
 
@@ -95,9 +100,19 @@ export function openPath(path) {
 
 // Text for a tab that is about to be discarded, so Reopen closed tab can bring it back.
 function remember(doc, asText = false) {
-  if (!asText && doc.path && doc.mtime) closed.push({ path: doc.path });
-  else if (doc.model.getValueLength()) closed.push({ text: doc.model.getValue(), language: doc.languageSet ? doc.model.getLanguageId() : undefined });
+  const { pinned } = doc;
+  if (!asText && doc.path && doc.mtime) closed.push({ path: doc.path, pinned });
+  else if (doc.model.getValueLength()) closed.push({ pinned, text: doc.model.getValue(), language: doc.languageSet ? doc.model.getLanguageId() : undefined });
   if (closed.length > 30) closed.shift();
+}
+
+// A file that was deleted, with the last text it had. Saving puts it back.
+export function addGone(path, { text, encoding }) {
+  const doc = build({ path, text, encoding, mtime: 1 });
+  Object.assign(doc, { savedVersion: -1, missing: true });
+  docs.push(doc);
+  backup(doc);
+  return doc;
 }
 
 export async function newNote() {
@@ -130,10 +145,9 @@ export async function backup(doc) {
 
 // ---- saving ------------------------------------------------------------
 
-function scheduleNote(doc) {
-  if (!isNote(doc)) return;
-  clearTimeout(doc.noteTimer);
-  doc.noteTimer = setTimeout(() => save(doc, { quiet: true }), 700);
+export function saveLater(doc) {
+  clearTimeout(doc.saveTimer);
+  if (doc.path && (isNote(doc) || env.settings.autoSave)) doc.saveTimer = setTimeout(() => save(doc, { quiet: true }), 700);
 }
 
 // Saves of one document run one after another so an older one can't land last.
@@ -144,7 +158,7 @@ export function save(doc, options = {}) {
 }
 
 async function write(doc, { as = false, quiet = false }) {
-  clearTimeout(doc.noteTimer);
+  clearTimeout(doc.saveTimer);
   if (doc.model.isDisposed()) return false;
   if (quiet && (!doc.path || !isDirty(doc) || doc.conflict || doc.missing || doc.damaged)) return false;
   const path = doc.path && !as ? doc.path : await pickPath(doc);
@@ -155,13 +169,14 @@ async function write(doc, { as = false, quiet = false }) {
   doc.busy = true;
   try {
     const saved = await store(doc, path, quiet);
+    if (doc.unsaved !== (quiet && !saved)) { doc.unsaved = quiet && !saved; hooks.changed(doc); }
     if (!saved) return false;
     if (doc.path !== path) {
       doc.path = path;
       if (!doc.languageSet) monaco.editor.setModelLanguage(doc.model, languageFor(path));
     }
     if (doc.readAs) doc.readAs = doc.encoding;
-    Object.assign(doc, { ...saved, diskEncoding: doc.encoding, missing: false, conflict: false, damaged: false });
+    Object.assign(doc, { ...saved, diskEncoding: doc.encoding, missing: false, conflict: false, damaged: false, end: null });
     doc.saves++;
     if (other && docs.includes(other)) {
       if (isEdited(other)) remember(other, true);
@@ -228,14 +243,14 @@ async function store(doc, path, quiet) {
   for (;;) {
     const savedVersion = doc.model.getAlternativeVersionId();
     const text = doc.model.getValue();
-    const result = await api.write(path, text, doc.encoding);
+    const result = await api.write(path, text, doc.encoding, { keep: env.settings.history, auto: quiet });
     if (result.error) {
-      if (quiet) say(`Couldn't save the note. ${result.error}`);
+      if (quiet) say(`Couldn't save ${title(doc)}. ${result.error}`);
       else await ask({ title: `Couldn't save ${baseName(path)}`, text: `${result.error}\nYour text is still in this tab.` });
       return null;
     }
     if (!result.lossy) return { savedVersion, mtime: result.mtime };
-    if (quiet) { say('This note has characters that can\'t be saved as they are. Press Ctrl+S to choose what to do.'); return null; }
+    if (quiet) { say(`${title(doc)} has characters that can't be saved as they are. Save it yourself to choose what to do.`); return null; }
     if (!text.isWellFormed()) {
       const pick = await ask({
         title: 'This text contains a broken character',
@@ -262,7 +277,7 @@ export function remove(doc) {
   const at = docs.indexOf(doc);
   if (at < 0) return;
   clearTimeout(doc.backupTimer);
-  clearTimeout(doc.noteTimer);
+  clearTimeout(doc.saveTimer);
   docs.splice(at, 1);
   hooks.removed(doc, at);
   api.deleteBackup(doc.id);
@@ -276,7 +291,7 @@ export function close(doc) {
   return closing.get(doc);
 }
 async function closeTab(doc) {
-  if (isNote(doc) && !isBlankNote(doc)) await save(doc, { quiet: true });
+  if (savesItself(doc) && !isBlankNote(doc)) await save(doc, { quiet: true });
   if (!docs.includes(doc)) return true;
   if (isDirty(doc) && !isBlankNote(doc)) {
     const pick = await ask({
@@ -309,7 +324,7 @@ export async function reload(doc, { force = doc.readAs, auto = false } = {}) {
   hooks.replaced(doc, () => replaceContent(doc, file.text));
   doc.model.setEOL(/\r\n/.test(file.text) ? 1 : 0);
   Object.assign(doc, {
-    encoding: file.encoding, diskEncoding: file.encoding, readAs: force, damaged: file.damaged, mtime: file.mtime,
+    encoding: file.encoding, diskEncoding: file.encoding, readAs: force, damaged: file.damaged, mtime: file.mtime, size: file.size, end: file.end,
     conflict: false, missing: false, savedVersion: doc.model.getAlternativeVersionId(),
   });
   backup(doc);
@@ -324,12 +339,40 @@ export async function keepMine(doc) {
   return save(doc);
 }
 
+// Adds what was written to a followed file since the last look. Returns true if there was anything.
+export async function readNew(doc) {
+  if (doc.busy || doc.missing || doc.conflict || isEdited(doc)) return false;
+  const { saves } = doc;
+  const added = doc.end ? await api.readAdded(doc.path, { size: doc.size, end: doc.end, encoding: doc.encoding }) : { again: true };
+  if (doc.model.isDisposed() || doc.saves !== saves || isEdited(doc)) return false;
+  if (added.code === 'ENOENT') { await compare(doc, null); return false; }
+  if (added.error) {
+    doc.follow = false;
+    say(`Stopped following ${baseName(doc.path)}. ${added.error}`);
+    hooks.changed(doc, true);
+    return false;
+  }
+  if (added.again) {
+    // Replaced rather than added to, as when a program starts a new log.
+    await reload(doc, { auto: true });
+    return true;
+  }
+  if (added.text) {
+    const last = doc.model.getFullModelRange().getEndPosition();
+    // Not through undo, or a log that is followed for days would keep every step of it.
+    doc.model.applyEdits([{ range: monaco.Range.fromPositions(last), text: added.text }]);
+  }
+  Object.assign(doc, { mtime: added.mtime, size: added.size, end: added.end, savedVersion: doc.model.getAlternativeVersionId() });
+  if (added.text) { backup(doc); hooks.changed(doc); }
+  return !!added.text;
+}
+
 let checking = false;
 export async function checkDisk() {
   if (checking) return;
   checking = true;
   try {
-    const list = docs.filter((d) => d.path && d.mtime && !d.busy);
+    const list = docs.filter((d) => d.path && d.mtime && !d.busy && !(d.follow && !d.missing && !isEdited(d)));
     if (!list.length) return;
     const before = list.map((d) => d.saves);
     const times = await api.stat(list.map((d) => d.path));
@@ -366,7 +409,7 @@ export const describeDoc = (doc) => ({
   id: doc.id, path: doc.path, backup: isDirty(doc), mtime: doc.mtime, conflict: doc.conflict,
   encoding: doc.encoding, diskEncoding: doc.diskEncoding, readAs: doc.readAs,
   language: doc.languageSet ? doc.model.getLanguageId() : undefined, eol: doc.model.getEOL() === '\r\n' ? 'CRLF' : 'LF',
-  views: doc.views, marks: bookmarkLines(doc),
+  views: doc.views, marks: bookmarkLines(doc), pinned: doc.pinned, follow: doc.follow,
 });
 
 // Reads every tab's file at once, so one slow drive doesn't hold up the rest.
@@ -390,7 +433,7 @@ function restoreTab(tab, file, backupText) {
     doc.savedVersion = -1;
     doc.missing = tab.mtime > 0;
   } else {
-    doc = build({ id: tab.id, path: tab.path, language: tab.language, ...file });
+    doc = build({ id: tab.id, path: tab.path, language: tab.language, pinned: tab.pinned, ...file });
     if (unsaved) {
       // On top of the saved text, so Undo leads back to it.
       replaceContent(doc, backupText);
@@ -402,6 +445,7 @@ function restoreTab(tab, file, backupText) {
   doc.hasBackup = unsaved;
   doc.readAs = tab.readAs || null;
   doc.views = tab.views || [null, null];
+  doc.follow = !!tab.follow && !unsaved;
   const last = doc.model.getLineCount();
   setBookmarks(doc, (tab.marks || []).filter((n) => n <= last));
   return doc;

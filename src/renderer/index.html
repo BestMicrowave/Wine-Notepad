@@ -20,10 +20,16 @@
     <div id="tabbar"><div id="tabs" role="tablist"></div><button id="new-tab" title="New file (Ctrl+N)" aria-label="New file">+</button></div>
     <div id="update" class="notice" hidden></div>
     <div id="notice" class="notice" hidden></div>
+    <div id="macro" class="notice" hidden></div>
     <div id="panes">
       <div class="pane" id="pane0"></div>
       <div class="pane" id="pane1" hidden></div>
       <article id="preview" class="markdown" hidden></article>
+      <section id="compare" aria-label="Compare" hidden>
+        <div id="cmp-bar"><span id="cmp-count" role="status"></span><button class="btn" id="cmp-action"></button><button class="btn" id="cmp-previous">Previous</button><button class="btn" id="cmp-next">Next</button><button class="icon-btn" id="cmp-close" title="Close (Esc)" aria-label="Close compare">×</button></div>
+        <div id="cmp-names"><span id="cmp-left"></span><span id="cmp-right"></span></div>
+        <div id="cmp-editor"></div>
+      </section>
       <div id="empty" hidden></div>
     </div>
     <section id="search" hidden>
@@ -45,7 +51,9 @@
 <footer id="status"><span id="st-pos"></span><span id="st-count"></span><span class="grow" id="st-msg" role="status"></span><button id="st-indent"></button><button id="st-eol"></button><button id="st-enc"></button><button id="st-lang"></button></footer>
 <dialog id="palette"><input id="p-input" spellcheck="false" aria-label="Search"><div id="p-list" role="listbox"></div></dialog>
 <dialog id="ask"><h2 id="ask-title"></h2><p id="ask-text"></p><input id="ask-input" spellcheck="false" hidden><div id="ask-buttons"></div></dialog>
+<dialog id="keys"><h2>Keyboard shortcuts</h2><input id="keys-filter" placeholder="Find a command or shortcut" spellcheck="false" aria-label="Find a command or shortcut"><div id="keys-list"></div><div id="keys-buttons"><button class="btn" id="keys-reset">Put all back</button><button class="btn primary" id="keys-close">Done</button></div></dialog>
 <div id="menu" class="menu" role="menu" hidden></div>
+<div id="submenu" class="menu" role="menu" hidden></div>
 <div id="print"></div>
 <script type="module" src="app.js"></script>
 </body>

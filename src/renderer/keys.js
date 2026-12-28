@@ -3,7 +3,12 @@
 const TYPED = { '/': '/', '?': '/', '=': '=', '+': '=', '-': '-', _: '-' };
 const NAMED = { ArrowUp: 'Up', ArrowDown: 'Down', ArrowLeft: 'Left', ArrowRight: 'Right' };
 
-export const keysOf = (command) => [command.keys || []].flat()[0] || command.hint || '';
+// Shortcuts the user chose, by command. They take the place of the ones the command comes with.
+let custom = {};
+export const useKeys = (chosen) => { custom = chosen; };
+export const idOf = (command) => command.id ?? `${command.group}: ${command.title}`;
+export const allKeys = (command) => custom[idOf(command)] ?? [command.keys || []].flat();
+export const keysOf = (command) => allKeys(command)[0] || command.hint || '';
 
 export function keyName(e) {
   if (e.getModifierState('AltGraph')) return null;
@@ -19,16 +24,22 @@ export function keyName(e) {
   return `${e.ctrlKey || e.metaKey ? 'Ctrl+' : ''}${e.altKey ? 'Alt+' : ''}${e.shiftKey ? 'Shift+' : ''}${key}`;
 }
 
-// commands: [{ keys: 'Ctrl+S' | ['F3', …], hint, run, inEditor }]
-export function bindKeys(commands, editorFocused, onChord) {
+// commands(): [{ keys: 'Ctrl+S' | ['F3', …], hint, run, inEditor, when }]. Returns a function
+// to call after the commands or their shortcuts have changed.
+export function bindKeys({ commands, run, editorFocused, onChord }) {
   const map = new Map();
   const starts = new Set();
-  for (const c of commands) {
-    for (const keys of [c.keys || []].flat()) {
-      map.set(keys, c);
-      if (keys.includes(' ')) starts.add(keys.split(' ')[0]);
+  const refresh = () => {
+    map.clear();
+    starts.clear();
+    for (const c of commands()) {
+      for (const keys of allKeys(c)) {
+        map.set(keys, c);
+        if (keys.includes(' ')) starts.add(keys.split(' ')[0]);
+      }
     }
-  }
+  };
+  refresh();
   let chord = null;
   addEventListener('keydown', (e) => {
     if (document.querySelector('dialog[open]')) return;
@@ -46,9 +57,10 @@ export function bindKeys(commands, editorFocused, onChord) {
       if (full.includes(' ')) { e.preventDefault(); e.stopImmediatePropagation(); }
       return;
     }
-    if (command.inEditor && !editorFocused()) return;
+    if ((command.inEditor && !editorFocused()) || (command.when && !command.when())) return;
     e.preventDefault();
     e.stopImmediatePropagation();
-    command.run();
+    run(command);
   }, true);
+  return refresh;
 }

@@ -10,6 +10,7 @@ let results = []; // { path, doc, matches }
 const running = new Map(); // search id -> called when that search ends
 let folder = null; // chosen from the sidebar, otherwise the open folder
 let tabsOnly = false;
+let noteTitles = new Map(); // by path. Notes are known by their first line, not their file name.
 
 const options = () => ({
   query: $('s-query').value,
@@ -42,7 +43,7 @@ const searchRoot = () => (tabsOnly ? null : folder || env.folder);
 
 function drawScope() {
   const root = searchRoot();
-  $('s-scope').textContent = root ? `In ${baseName(root) || root}` : 'In open tabs';
+  $('s-scope').textContent = !root ? 'In open tabs' : root === env.notesDir ? 'In your notes' : `In ${baseName(root) || root}`;
   $('s-scope').title = root || '';
   $('s-scope').disabled = !folder && !env.folder;
 }
@@ -56,6 +57,11 @@ export function openFind(text, inFolder = null) {
   $('s-query').select();
   drawScope();
 }
+export async function openFindInNotes(text) {
+  openFind(text, env.notesDir);
+  const notes = await api.notes();
+  if (!notes.error) noteTitles = new Map(notes.map((n) => [n.path, n.title]));
+}
 export function closeFind() {
   turn++;
   api.cancelSearch();
@@ -67,8 +73,9 @@ function drawFile({ path, doc, matches }) {
   if ($('s-results').childElementCount > 3000) return;
   const root = searchRoot();
   const where = path ? (within(path, root) ? relative(root, path) : path) : '';
+  const name = doc ? title(doc) : noteTitles.get(path) ?? baseName(path);
   $('s-results').append(
-    el('div', { class: 'hit-file' }, doc ? title(doc) : baseName(path), el('span', {}, where)),
+    el('div', { class: 'hit-file' }, name, el('span', {}, where)),
     ...matches.map((m) => el('button', { class: 'hit', onclick: () => actions.goTo(path, doc, m) },
       el('i', {}, String(m.line)), m.preview.slice(0, m.at), el('mark', {}, m.preview.slice(m.at, m.at + m.length)), m.preview.slice(m.at + m.length))),
   );
@@ -121,7 +128,7 @@ async function replaceAll() {
   const list = results;
   const pick = await ask({
     title: `Replace ${found.count.toLocaleString()} ${found.count === 1 ? 'match' : 'matches'} in ${list.length} ${list.length === 1 ? 'file' : 'files'}?`,
-    text: 'Files open in tabs change there and can be undone. Other files are saved straight away and can\'t be undone.',
+    text: `Files open in tabs change there and can be undone. Other files are saved straight away${env.settings.history ? ', and File history keeps the text they had.' : ' and can\'t be undone.'}`,
     buttons: ['Replace', 'Cancel'],
   });
   if (pick !== 0) return;
@@ -135,7 +142,7 @@ async function replaceAll() {
   }
   let failed = [];
   if (onDisk.length) {
-    const r = await api.replace({ files: onDisk, options: found.opts, replacement });
+    const r = await api.replace({ files: onDisk, options: found.opts, replacement, keep: env.settings.history });
     if (r.error) failed = onDisk; else { total += r.count; failed = r.failed; }
   }
   results = [];

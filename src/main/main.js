@@ -7,8 +7,10 @@ import path from 'node:path';
 import { makePaths } from '../shared/paths.js';
 import { decode, detect } from './encoding.js';
 import { readText, writeText } from './files.js';
+import { makeHistory } from './history.js';
 import { migrate } from './migrate.js';
 import { picturePath } from './pictures.js';
+import { readAdded } from './tail.js';
 import { initUpdates } from './updates.js';
 import { walk } from './walk.js';
 
@@ -37,6 +39,7 @@ protocol.registerSchemesAsPrivileged([
 ]);
 
 const userFile = (...parts) => path.join(app.getPath('userData'), ...parts);
+const history = makeHistory(userFile('file-history'));
 const notesDir = () => process.env.WINE_NOTES_DIR || path.join(app.getPath('documents'), app.getName());
 
 function argPaths(argv, cwd) {
@@ -136,7 +139,7 @@ app.on('second-instance', (_e, argv, cwd) => {
 });
 app.on('window-all-closed', async () => {
   searchWorker?.terminate();
-  await Promise.allSettled(writeQueue.values());
+  await Promise.allSettled([...writeQueue.values(), history.settled()]);
   app.quit();
 });
 
@@ -161,6 +164,7 @@ app.whenReady().then(() => {
   } catch (e) { migrationError = e.message; }
   pendingPaths = argPaths(process.argv, process.cwd());
   createWindow();
+  setTimeout(() => history.prune().catch(() => {}), 30000);
 });
 
 // ---- requests from the window ------------------------------------------
@@ -218,7 +222,22 @@ handle('dialog:save', async (folder, name) => (await dialog.showSaveDialog(win, 
 })).filePath);
 
 handle('file:read', readText);
-handle('file:write', writeText);
+// keep: also remember this version, and the one it replaces if another program wrote that.
+// auto: the file saves itself, so not every version is worth keeping.
+handle('file:write', async (file, text, encoding, { keep = false, auto = false } = {}) => {
+  const before = keep && await readText(file, { hint: encoding }).catch(() => null);
+  const result = await writeText(file, text, encoding);
+  if (keep && !result.lossy) {
+    const versions = [...(before?.text ? [{ text: before.text, time: before.mtime, found: true }] : []), { text, auto }];
+    history.keep(file, versions, encoding).catch(() => {}); // the save itself worked
+  }
+  return result;
+});
+handle('file:added', readAdded);
+handle('history:list', history.list);
+handle('history:read', history.read);
+handle('history:gone', history.gone);
+handle('history:forget', history.forget);
 handle('file:stat', (files) => Promise.all(files.map((f) => stat(f).then((s) => s.mtimeMs, () => null))));
 
 handle('dir:list', async (dir) => (await readdir(dir, { withFileTypes: true }))
@@ -250,6 +269,7 @@ handle('path:rename', async (from, to) => {
   // Allow a change of letter case only, which Windows reports as already existing.
   if (from.toLowerCase() !== to.toLowerCase() && existsSync(to)) throw Object.assign(new Error(), { code: 'EEXIST' });
   await rename(from, to);
+  await history.renamed(from, to).catch(() => {});
 });
 handle('path:trash', (target) => shell.trashItem(target));
 handle('path:reveal', (target) => shell.showItemInFolder(target));
@@ -306,11 +326,13 @@ handle('search:start', async (id, job) => {
   send(await runWorker({ ...job, kind: 'search' }, send));
 });
 handle('search:cancel', () => { searchWorker?.terminate(); });
-handle('search:replace', (job) => runWorker({ ...job, kind: 'replace' }));
+handle('search:replace', (job) => runWorker({ ...job, history: job.keep && userFile('file-history'), kind: 'replace' }));
 
 handle('clipboard:read', () => clipboard.readText());
-handle('window:chrome', ({ dark, color, symbolColor }) => {
-  nativeTheme.themeSource = dark ? 'dark' : 'light';
+handle('clipboard:write', (text) => clipboard.writeText(text));
+// system: the window follows the light or dark mode of Windows, so it must be able to see it.
+handle('window:chrome', ({ dark, system, color, symbolColor }) => {
+  nativeTheme.themeSource = system ? 'system' : dark ? 'dark' : 'light';
   win.setTitleBarOverlay?.({ color, symbolColor, height: 34 });
 });
 // Resolves once Windows' print window has closed. Changing your mind is not an error.
@@ -319,6 +341,7 @@ handle('window:print', (title) => new Promise((resolve) => {
 }));
 // Windows only lets people choose their default apps themselves. The name is the one build/installer.nsh registers.
 handle('window:default-apps', () => shell.openExternal(`ms-settings:defaultapps?registeredAppUser=${encodeURIComponent(app.getName())}`));
+handle('window:on-top', (on) => { win.setAlwaysOnTop(on); return win.isAlwaysOnTop(); });
 handle('window:fullscreen', () => win.setFullScreen(!win.isFullScreen()));
 handle('window:quit', () => win.close());
 handle('window:flushed', () => {

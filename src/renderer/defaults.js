@@ -1,9 +1,13 @@
 export const APP_NAME = 'Wine Notepad';
 
 export const SETTINGS = {
-  theme: 'Harbor', fontSize: 14, fontFamily: '', wrap: false, minimap: true, whitespace: false, lineNumbers: true,
+  theme: 'Harbor', matchWindows: false, themes: { dark: 'Harbor', light: 'Paper' }, // themes: the last one used of each kind
+  fontSize: 14, fontFamily: '', wrap: false, minimap: true, whitespace: false, lineNumbers: true,
   tabSize: 4, insertSpaces: true, sidebar: true, sideWidth: 230,
+  autoSave: false, history: true,
   lastFolder: '', // where the Open and Save windows start, or Documents
+  keys: {}, // shortcuts the user chose, by command
+  macros: [], lastMacro: null,
   spelling: null, spellingLanguage: '', words: [], // null and '' follow the language of Windows
 };
 

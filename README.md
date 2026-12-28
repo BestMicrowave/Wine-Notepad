@@ -1,6 +1,6 @@
 # <img src=".github/readme-icon.png" alt="" width="48" align="absmiddle"> Wine Notepad
 
-Wine Notepad is a text editor for Windows and a clone of [Sublime Text](https://www.sublimetext.com) and [Notepad++](https://notepad-plus-plus.org). It pairs Sublime Text's command palette and multiple cursors with Notepad++'s bookmarks, line tools and encoding support.
+Wine Notepad is a text editor for Windows and a clone of [Sublime Text](https://www.sublimetext.com) and [Notepad++](https://notepad-plus-plus.org). It pairs Sublime Text's command palette and multiple cursors with Notepad++'s macros, file compare, bookmarks and line tools.
 
 ## Download
 
@@ -17,26 +17,38 @@ After that, Wine Notepad offers new versions itself. To look for one, choose **P
 * Command palette (`Ctrl+Shift+P`)
 * Go to any file (`Ctrl+P`), line (`Ctrl+G`) or symbol (`Ctrl+R`)
 * Edit in several places at once (`Ctrl+D`, `Alt+F3`, `Ctrl+Shift+L`)
-* Folder sidebar, minimap, split view (`Alt+Shift+2`) and four colour themes
+* Folder sidebar, minimap, split view (`Alt+Shift+2`) and pinned tabs
+* Four colour themes, or let the app match Windows' light or dark mode
+* Your own shortcuts for any command, under **Preferences > Keyboard shortcuts**
 
 **From Notepad++**
 
 * Unsaved tabs come back after you close the app
+* Macros: `Ctrl+Q` starts and stops recording, `Ctrl+Shift+Q` runs it. Run one many times or to the end of the file, or save it with its own shortcut.
+* Compare two files, or a file with its saved version (`Ctrl+Alt+D`)
 * Find and replace across a folder (`Ctrl+Shift+F`)
 * Bookmarks (`Ctrl+F2` to set one, `F2` for the next)
 * Sort lines, and remove duplicate lines, empty lines or trailing spaces
 * Change a file's encoding and line endings
 * Right-click a file and choose **Edit with Wine Notepad**, or make it the default with **Preferences > Open .txt files by default**
+* Follow a log file as it grows, with **View > Follow the end of the file**
+* Keep the window above others, with **View > Always on top**
 * Print (`Ctrl+Alt+P`)
+
+**To keep your work safe**
+
+* File history (`Ctrl+Alt+H`) keeps earlier versions of the files you save, up to 10 million characters each, and brings any of them back
+* **File > Recover a deleted file** brings back a file you saved in the app, even after it was deleted
+* **File > Auto save** saves files as you type
 
 **For notes**
 
 * `Ctrl+Alt+N` starts a note that saves itself as you type, in `Documents\Wine Notepad`
-* `Ctrl+Alt+O` opens an earlier note
-* Markdown preview, with pictures (`Ctrl+Shift+M`)
+* `Ctrl+Alt+O` opens an earlier note, and `Ctrl+Alt+F` searches all of them
+* Markdown preview, with pictures and checklists you can tick (`Ctrl+Shift+M`)
 * Spell check for notes, Markdown and plain text, in US or UK English. Right-click an underlined word for suggestions, or press `F7` for the next one. It works offline.
 
-It doesn't have macros or plugins, and it can't open files larger than 64 MB.
+It doesn't have plugins, and it can't open files larger than 64 MB.
 
 ## The issue list
 
@@ -76,7 +88,7 @@ npm start
 ### Releasing
 
 1. Raise the version with `npm version patch --no-git-tag-version` and push it to `main`.
-2. [Publish a release](https://github.com/BestMicrowave/Wine-Notepad/releases/new) whose tag matches the version, such as `v0.1.3`. Leave **Set as a pre-release** unticked, because the app only offers full releases.
+2. [Publish a release](https://github.com/BestMicrowave/Wine-Notepad/releases/new) whose tag matches the version, such as `v0.1.7`. Leave **Set as a pre-release** unticked, because the app only offers full releases.
 
 GitHub then tests the app on Windows, builds the installer and adds it to the release. Installed copies offer the update within six hours, or the next time they start.
 

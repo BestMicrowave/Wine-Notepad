@@ -62,38 +62,61 @@ function showAsk({ title, text = '', buttons = ['OK'], input }) {
 let menuClosed = null;
 export function closeMenu() {
   if ($('menu').hidden) return;
-  $('menu').hidden = true;
+  $('menu').hidden = $('submenu').hidden = true;
   const done = menuClosed;
   menuClosed = null;
   done?.();
 }
-// items: { label, keys, checked, run } or null for a divider.
-export function showMenu(items, x, y, { onclose, onside } = {}) {
-  closeMenu();
-  const menu = $('menu');
+
+function fill(menu, items, { onhover, onright, onleft }) {
   menu.replaceChildren(...items.map((item) => item
-    ? el('button', { class: item.checked ? 'checked' : '', role: 'menuitem', onclick: () => { closeMenu(); item.run(); }, onmousemove: (e) => e.currentTarget.focus() },
-      item.label, item.keys && el('span', { class: 'keys' }, item.keys))
+    ? el('button', {
+      class: item.checked ? 'checked' : '', role: 'menuitem',
+      onclick: (e) => { if (item.items) onright(e.currentTarget, item); else { closeMenu(); item.run(); } },
+      onmousemove: (e) => { e.currentTarget.focus(); onhover?.(e.currentTarget, item); },
+    }, el('span', { class: 'label' }, item.label), (item.keys || item.items) && el('span', { class: 'keys' }, item.items ? '▸' : item.keys))
     : el('hr')));
-  menu.hidden = false;
-  menuClosed = onclose;
-  menu.style.left = `${Math.max(4, Math.min(x, innerWidth - menu.offsetWidth - 4))}px`;
-  menu.style.top = `${Math.max(4, Math.min(y, innerHeight - menu.offsetHeight - 4))}px`;
   const buttons = [...menu.querySelectorAll('button')];
-  buttons[0]?.focus();
   menu.onkeydown = (e) => {
     const at = buttons.indexOf(document.activeElement);
+    const item = items.filter(Boolean)[at];
     if (e.key === 'ArrowDown') buttons[(at + 1) % buttons.length].focus();
     else if (e.key === 'ArrowUp') buttons[(at - 1 + buttons.length) % buttons.length].focus();
-    else if (e.key === 'ArrowRight') onside?.(1);
-    else if (e.key === 'ArrowLeft') onside?.(-1);
+    else if (e.key === 'ArrowRight') onright?.(buttons[at], item);
+    else if (e.key === 'ArrowLeft') onleft?.();
     else if (e.key === 'Escape') closeMenu();
     else return;
     e.preventDefault();
     e.stopPropagation();
   };
+  menu.hidden = false;
+  return buttons;
 }
-addEventListener('mousedown', (e) => { if (!e.target.closest('#menu, #menubar')) closeMenu(); }, true);
+function place(menu, x, y) {
+  menu.style.left = `${Math.max(4, Math.min(x, innerWidth - menu.offsetWidth - 4))}px`;
+  menu.style.top = `${Math.max(4, Math.min(y, innerHeight - menu.offsetHeight - 4))}px`;
+}
+
+// items: { label, keys, checked, run }, { label, items } for a submenu, or null for a divider.
+export function showMenu(items, x, y, { onclose, onside } = {}) {
+  closeMenu();
+  const sub = $('submenu');
+  const openSub = (button, item, focus) => {
+    const buttons = fill(sub, item.items, { onright: () => onside?.(1), onleft: () => { sub.hidden = true; button.focus(); } });
+    const box = button.getBoundingClientRect();
+    place(sub, box.right + sub.offsetWidth > innerWidth ? box.left - sub.offsetWidth : box.right, box.top - 6);
+    if (focus) buttons[0]?.focus();
+  };
+  const buttons = fill($('menu'), items, {
+    onhover: (button, item) => { if (!item.items) sub.hidden = true; else if (sub.hidden) openSub(button, item, false); },
+    onright: (button, item) => { if (item?.items) openSub(button, item, true); else onside?.(1); },
+    onleft: () => onside?.(-1),
+  });
+  menuClosed = onclose;
+  place($('menu'), x, y);
+  buttons[0]?.focus();
+}
+addEventListener('mousedown', (e) => { if (!e.target.closest('#menu, #submenu, #menubar')) closeMenu(); }, true);
 addEventListener('blur', closeMenu);
 
 // ---- palette -----------------------------------------------------------

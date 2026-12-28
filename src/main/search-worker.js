@@ -4,6 +4,7 @@ import path from 'node:path';
 import { buildRegex, globFilter, replaceText, searchText } from '../shared/text-search.js';
 import { decode, detect, encode, isBinary, isLossless } from './encoding.js';
 import { replaceBytes } from './files.js';
+import { makeHistory } from './history.js';
 import { walk } from './walk.js';
 
 const MAX_FILE = 10 * 1024 * 1024;
@@ -40,7 +41,8 @@ async function search({ root, options, include, skip }) {
   return { scanned, truncated: false };
 }
 
-async function replace({ files, options, replacement }) {
+async function replace({ files, options, replacement, history }) {
+  const kept = history && makeHistory(history);
   const re = buildRegex(options);
   const result = { changed: [], count: 0, failed: [] };
   for (const file of files) {
@@ -52,7 +54,9 @@ async function replace({ files, options, replacement }) {
       if (!count) continue;
       const out = encode(text, loaded.encoding);
       if (decode(out, loaded.encoding) !== text) { result.failed.push(file); continue; }
+      const { mtimeMs: time } = await stat(file);
       await replaceBytes(file, out);
+      await kept?.keep(file, [{ text: loaded.text, time, found: true }, { text }], loaded.encoding).catch(() => {});
       result.changed.push(file);
       result.count += count;
     } catch { result.failed.push(file); }

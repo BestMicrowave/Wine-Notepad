@@ -66,6 +66,7 @@ export function markActive(path) {
 const fileMenu = (path) => [
   { label: 'Open', run: () => actions.open(path) },
   { label: 'Open in split view', run: () => actions.openSplit(path) },
+  { label: 'Compare with the current tab', run: () => actions.compareFile(path) },
   null,
   { label: 'Rename…', run: () => renamePath(path) },
   { label: 'Copy path', run: () => navigator.clipboard.writeText(path) },
