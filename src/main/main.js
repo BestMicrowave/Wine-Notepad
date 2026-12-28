@@ -1,0 +1,311 @@
+import { app, BrowserWindow, clipboard, dialog, ipcMain, Menu, nativeTheme, net, protocol, screen, shell } from 'electron';
+import { mkdir, open, readdir, readFile, rename, rm, stat, writeFile } from 'node:fs/promises';
+import { existsSync, readFileSync, statSync, watch } from 'node:fs';
+import { Worker } from 'node:worker_threads';
+import { pathToFileURL } from 'node:url';
+import path from 'node:path';
+import { decode, detect } from './encoding.js';
+import { readText, writeText } from './files.js';
+import { migrate } from './migrate.js';
+import { initUpdates } from './updates.js';
+import { walk } from './walk.js';
+
+const RENDERER = path.join(__dirname, 'renderer');
+
+let win = null;
+let flushed = false;
+let ready = false;
+let pendingPaths = [];
+let folderWatcher = null;
+let searchWorker = null;
+let migrationError = null;
+let afterFlush = null;
+
+if (process.platform === 'win32') app.setAppUserModelId('com.winenotepad.app');
+if (!app.requestSingleInstanceLock()) app.exit(0);
+
+// There is no spell check, and Electron would fetch a dictionary from Google for it.
+app.on('session-created', (session) => {
+  session.setSpellCheckerLanguages([]);
+  session.setSpellCheckerEnabled(false);
+});
+
+protocol.registerSchemesAsPrivileged([
+  { scheme: 'app', privileges: { standard: true, secure: true, supportFetchAPI: true } },
+]);
+
+const userFile = (...parts) => path.join(app.getPath('userData'), ...parts);
+const notesDir = () => process.env.WINE_NOTES_DIR || path.join(app.getPath('documents'), app.getName());
+
+function argPaths(argv, cwd) {
+  return argv.slice(1)
+    .filter((a) => !a.startsWith('-'))
+    .map((a) => path.resolve(cwd, a))
+    .filter((p) => existsSync(p) && (app.isPackaged || p !== app.getAppPath()));
+}
+
+// ---- saved state -------------------------------------------------------
+
+async function readJson(file, fallback) {
+  try { return JSON.parse(await readFile(file, 'utf8')); } catch { return fallback; }
+}
+
+// Written to a side file first, so a crash mid-write can't damage the last good copy.
+const writeQueue = new Map();
+function writeAtomic(file, text) {
+  const job = (writeQueue.get(file) || Promise.resolve()).catch(() => {}).then(async () => {
+    await mkdir(path.dirname(file), { recursive: true });
+    await writeFile(`${file}.tmp`, text, 'utf8');
+    await rename(`${file}.tmp`, file);
+  });
+  writeQueue.set(file, job);
+  return job;
+}
+
+const backupFile = (id) => {
+  if (!/^[\w-]+$/.test(id)) throw new Error('Bad backup id');
+  return userFile('backups', `${id}.txt`);
+};
+
+// ---- window ------------------------------------------------------------
+
+function windowState() {
+  try {
+    const s = JSON.parse(readFileSync(userFile('window.json'), 'utf8'));
+    const visible = screen.getAllDisplays().some(({ workArea: a }) =>
+      s.x < a.x + a.width - 80 && s.x + s.width > a.x + 80 && s.y >= a.y - 10 && s.y < a.y + a.height - 80);
+    return visible ? s : { width: s.width, height: s.height, maximized: s.maximized };
+  } catch { return { width: 1280, height: 820 }; }
+}
+
+function createWindow() {
+  const state = windowState();
+  win = new BrowserWindow({
+    ...state,
+    minWidth: 560,
+    minHeight: 360,
+    show: false,
+    icon: path.join(__dirname, 'icon.png'),
+    backgroundColor: '#20262b',
+    titleBarStyle: 'hidden',
+    titleBarOverlay: { color: '#191e22', symbolColor: '#c9d1d3', height: 34 },
+    webPreferences: { preload: path.join(__dirname, 'preload.js'), sandbox: true, contextIsolation: true, spellcheck: false },
+  });
+  if (state.maximized) win.maximize();
+  win.once('ready-to-show', () => win.show());
+
+  win.webContents.setWindowOpenHandler(({ url }) => { openExternal(url); return { action: 'deny' }; });
+  win.webContents.on('will-navigate', (e, url) => { e.preventDefault(); openExternal(url); });
+
+  // Closing never asks about unsaved work: the window writes it to backups first
+  // and it comes back on the next start.
+  win.on('close', (e) => {
+    if (flushed || !ready || win.webContents.isCrashed()) return;
+    e.preventDefault();
+    win.webContents.send('flush');
+    // Edits are backed up as they are typed, so a hung window can still be closed.
+    setTimeout(() => win?.destroy(), 5000);
+  });
+  win.on('close', () => {
+    const file = { ...win.getNormalBounds(), maximized: win.isMaximized() };
+    writeAtomic(userFile('window.json'), JSON.stringify(file)).catch(() => {});
+  });
+  win.on('closed', () => { win = null; });
+  win.loadURL('app://main/index.html');
+}
+
+function openExternal(url) {
+  if (/^(https?|mailto):/i.test(url)) shell.openExternal(url);
+}
+
+function sendPaths(paths) {
+  if (!paths.length) return;
+  if (ready && win) win.webContents.send('open-paths', describe(paths));
+  else pendingPaths.push(...paths);
+}
+
+const describe = (paths) => paths.flatMap((p) => {
+  try { return [{ path: p, isDir: statSync(p).isDirectory() }]; } catch { return []; }
+});
+
+app.on('second-instance', (_e, argv, cwd) => {
+  sendPaths(argPaths(argv, cwd));
+  if (win) { if (win.isMinimized()) win.restore(); win.focus(); }
+});
+app.on('window-all-closed', async () => {
+  searchWorker?.terminate();
+  await Promise.allSettled(writeQueue.values());
+  app.quit();
+});
+
+app.whenReady().then(() => {
+  Menu.setApplicationMenu(null);
+  protocol.handle('app', (request) => {
+    const file = path.normalize(path.join(RENDERER, decodeURIComponent(new URL(request.url).pathname)));
+    if (!file.startsWith(RENDERER + path.sep)) return new Response('Not found', { status: 404 });
+    return net.fetch(pathToFileURL(file).toString()).catch(() => new Response('Not found', { status: 404 }));
+  });
+  try {
+    migrate({
+      appData: app.getPath('appData'),
+      documents: app.getPath('documents'),
+      newData: app.getPath('userData'),
+      newNotes: notesDir(),
+    });
+  } catch (e) { migrationError = e.message; }
+  pendingPaths = argPaths(process.argv, process.cwd());
+  createWindow();
+});
+
+// ---- requests from the window ------------------------------------------
+
+// Errors cross as { error } so the window can show the plain reason.
+const REASONS = {
+  ENOENT: 'It no longer exists.', EACCES: 'Windows denied access to it.', EPERM: 'Windows denied access to it.',
+  EBUSY: 'Another program is using it.', ENOSPC: 'The disk is full.', EEXIST: 'Something with that name already exists.',
+  EROFS: 'The drive is read-only.', EISDIR: 'It is a folder.', ENOTDIR: 'It is not a folder.',
+};
+function handle(channel, fn) {
+  ipcMain.handle(channel, async (event, ...args) => {
+    if (!win || event.sender !== win.webContents) return { error: 'Not allowed.' };
+    try { return await fn(...args); } catch (e) { return { error: REASONS[e.code] || e.message, code: e.code }; }
+  });
+}
+
+handle('boot', async () => {
+  const saved = await readJson(userFile('session.json'), null);
+  const settings = await readJson(userFile('settings.json'), {});
+  const backups = {};
+  for (const tab of saved?.tabs || []) {
+    if (!tab.backup) continue;
+    try { backups[tab.id] = await readFile(backupFile(tab.id), 'utf8'); } catch { /* no backup to restore */ }
+  }
+  ready = true;
+  const open = describe(pendingPaths);
+  pendingPaths = [];
+  return { session: saved, settings, backups, open, notesDir: notesDir(), version: app.getVersion(), migrationError };
+});
+handle('session:save', (data) => writeAtomic(userFile('session.json'), JSON.stringify(data)));
+handle('settings:save', (data) => writeAtomic(userFile('settings.json'), JSON.stringify(data, null, 2)));
+handle('backup:write', (id, text) => writeAtomic(backupFile(id), text));
+handle('backup:delete', async (id) => {
+  await writeQueue.get(backupFile(id))?.catch(() => {});
+  await rm(backupFile(id), { force: true });
+});
+
+handle('dialog:open', async () => (await dialog.showOpenDialog(win, { properties: ['openFile', 'multiSelections'] })).filePaths);
+handle('dialog:folder', async () => (await dialog.showOpenDialog(win, { properties: ['openDirectory'] })).filePaths[0]);
+handle('dialog:save', async (defaultPath) => (await dialog.showSaveDialog(win, {
+  defaultPath,
+  filters: [{ name: 'All files', extensions: ['*'] }, { name: 'Text', extensions: ['txt'] }, { name: 'Markdown', extensions: ['md'] }],
+})).filePath);
+
+handle('file:read', readText);
+handle('file:write', writeText);
+handle('file:stat', (files) => Promise.all(files.map((f) => stat(f).then((s) => s.mtimeMs, () => null))));
+
+handle('dir:list', async (dir) => (await readdir(dir, { withFileTypes: true }))
+  .filter((e) => e.name !== '.git')
+  .map((e) => ({ name: e.name, path: path.join(dir, e.name), isDir: e.isDirectory() }))
+  .sort((a, b) => b.isDir - a.isDir || a.name.localeCompare(b.name, undefined, { numeric: true })));
+handle('dir:index', async (dir) => {
+  const files = [];
+  for await (const f of walk(dir)) if (files.push(f) >= 30000) break;
+  return files;
+});
+handle('dir:watch', (dir) => {
+  folderWatcher?.close();
+  folderWatcher = null;
+  if (!dir) return;
+  let timer;
+  folderWatcher = watch(dir, { recursive: true }, () => {
+    clearTimeout(timer);
+    timer = setTimeout(() => win?.webContents.send('dir-changed'), 250);
+  });
+  folderWatcher.on('error', () => {});
+});
+
+handle('path:create', async (target, isDir) => {
+  if (isDir) await mkdir(target);
+  else { await mkdir(path.dirname(target), { recursive: true }); await writeFile(target, '', { flag: 'wx' }); }
+});
+handle('path:rename', async (from, to) => {
+  // Allow a change of letter case only, which Windows reports as already existing.
+  if (from.toLowerCase() !== to.toLowerCase() && existsSync(to)) throw Object.assign(new Error(), { code: 'EEXIST' });
+  await rename(from, to);
+});
+handle('path:trash', (target) => shell.trashItem(target));
+handle('path:reveal', (target) => shell.showItemInFolder(target));
+
+handle('notes:list', async () => {
+  let entries;
+  try { entries = await readdir(notesDir(), { withFileTypes: true }); } catch { return []; }
+  const files = entries.filter((e) => e.isFile() && /\.(md|txt)$/i.test(e.name)).map((e) => path.join(notesDir(), e.name));
+  const notes = await Promise.all(files.map(readNote));
+  return notes.sort((a, b) => b.mtime - a.mtime);
+});
+async function readNote(file) {
+  let fh;
+  try {
+    fh = await open(file, 'r');
+    const { mtimeMs } = await fh.stat();
+    const { buffer, bytesRead } = await fh.read(Buffer.alloc(1024), 0, 1024, 0);
+    const head = buffer.subarray(0, bytesRead);
+    // The cut at 1 KB can split a character, which makes UTF-8 look like Windows 1252.
+    const encoding = detect(head) === 'windows1252' ? 'utf8' : detect(head);
+    const first = decode(head, encoding).split(/\r?\n/).map((l) => l.replace(/^#+\s*/, '').trim()).find(Boolean);
+    return { path: file, title: first || path.basename(file), mtime: mtimeMs };
+  } catch {
+    // Locked or not downloaded yet. Still list it, by its file name.
+    return { path: file, title: path.basename(file), mtime: 0 };
+  } finally { await fh?.close(); }
+}
+handle('notes:new', () => {
+  const d = new Date();
+  const two = (n) => String(n).padStart(2, '0');
+  const stem = `Note ${d.getFullYear()}-${two(d.getMonth() + 1)}-${two(d.getDate())} ${two(d.getHours())}${two(d.getMinutes())}${two(d.getSeconds())}`;
+  let file = path.join(notesDir(), `${stem}.md`);
+  for (let n = 2; existsSync(file); n++) file = path.join(notesDir(), `${stem} (${n}).md`);
+  return file;
+});
+
+function runWorker(workerData, onMessage) {
+  return new Promise((resolve) => {
+    const worker = new Worker(path.join(__dirname, 'search-worker.js'), { workerData });
+    if (workerData.kind === 'search') searchWorker = worker;
+    worker.on('message', (m) => {
+      if (m.type === 'file') onMessage?.(m);
+      else resolve(m.type === 'error' ? { error: m.message } : m);
+    });
+    worker.on('error', (e) => resolve({ error: e.message }));
+    worker.on('exit', () => resolve({ cancelled: true }));
+  });
+}
+handle('search:start', (id, job) => {
+  searchWorker?.terminate();
+  return runWorker({ ...job, kind: 'search' }, (m) => win?.webContents.send('search-result', id, m));
+});
+handle('search:cancel', () => { searchWorker?.terminate(); });
+handle('search:replace', (job) => runWorker({ ...job, kind: 'replace' }));
+
+handle('clipboard:read', () => clipboard.readText());
+handle('window:chrome', ({ dark, color, symbolColor }) => {
+  nativeTheme.themeSource = dark ? 'dark' : 'light';
+  win.setTitleBarOverlay?.({ color, symbolColor, height: 34 });
+});
+handle('window:fullscreen', () => win.setFullScreen(!win.isFullScreen()));
+handle('window:quit', () => win.close());
+handle('window:flushed', () => {
+  flushed = true;
+  if (afterFlush) afterFlush(); else win.close();
+});
+
+const updates = initUpdates({
+  app,
+  tell: (update) => win?.webContents.send('update', update),
+  saveAll: () => new Promise((resolve) => { afterFlush = resolve; win.webContents.send('flush'); }),
+  carryOn: () => { flushed = false; afterFlush = null; },
+});
+handle('update:check', updates.check);
+handle('update:install', updates.install);
+handle('update:start', updates.start);

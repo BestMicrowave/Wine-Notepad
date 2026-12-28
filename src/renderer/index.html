@@ -1,0 +1,51 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; worker-src 'self' blob:; style-src 'self' 'unsafe-inline'; font-src 'self' data:; img-src 'self' data: https:; connect-src 'self'">
+<title>Wine Notepad</title>
+<link rel="stylesheet" href="app.css">
+</head>
+<body>
+<header id="titlebar"><nav id="menubar" role="menubar"></nav><div id="wintitle"></div></header>
+<div id="body">
+  <aside id="sidebar">
+    <section id="folder-section">
+      <div class="side-head"><span id="folder-name">Folder</span><button id="folder-new" title="New file" aria-label="New file in folder">+</button></div>
+      <div id="tree" class="side-list" role="tree"></div>
+    </section>
+  </aside>
+  <div id="side-resize"></div>
+  <main id="main">
+    <div id="tabbar"><div id="tabs" role="tablist"></div><button id="new-tab" title="New file (Ctrl+N)" aria-label="New file">+</button></div>
+    <div id="update" class="notice" hidden></div>
+    <div id="notice" class="notice" hidden></div>
+    <div id="panes">
+      <div class="pane" id="pane0"></div>
+      <div class="pane" id="pane1" hidden></div>
+      <article id="preview" hidden></article>
+      <div id="empty" hidden></div>
+    </div>
+    <section id="search" hidden>
+      <div class="search-form">
+        <div class="field"><input id="s-query" placeholder="Find in files" spellcheck="false" aria-label="Find in files">
+          <button class="toggle" id="s-case" title="Match case">Aa</button><button class="toggle" id="s-word" title="Whole word">ab</button><button class="toggle" id="s-regex" title="Regular expression">.*</button></div>
+        <div class="field"><input id="s-replace" placeholder="Replace with" spellcheck="false" aria-label="Replace with"></div>
+        <div class="field narrow"><input id="s-include" placeholder="Files, e.g. *.js, *.md" spellcheck="false" aria-label="File filter"></div>
+        <button class="btn" id="s-scope"></button>
+        <button class="btn primary" id="s-go">Find</button>
+        <button class="btn" id="s-replace-go">Replace all</button>
+        <button class="icon-btn" id="s-close" title="Close (Esc)" aria-label="Close search">×</button>
+      </div>
+      <div id="s-status"></div>
+      <div id="s-results"></div>
+    </section>
+  </main>
+</div>
+<footer id="status"><span id="st-pos"></span><span id="st-count"></span><span class="grow" id="st-msg" role="status"></span><button id="st-indent"></button><button id="st-eol"></button><button id="st-enc"></button><button id="st-lang"></button></footer>
+<dialog id="palette"><input id="p-input" spellcheck="false" aria-label="Search"><div id="p-list" role="listbox"></div></dialog>
+<dialog id="ask"><h2 id="ask-title"></h2><p id="ask-text"></p><input id="ask-input" spellcheck="false" hidden><div id="ask-buttons"></div></dialog>
+<div id="menu" class="menu" role="menu" hidden></div>
+<script type="module" src="app.js"></script>
+</body>
+</html>

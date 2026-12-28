@@ -1,0 +1,16 @@
+appId: com.winenotepad.app
+productName: Wine Notepad
+directories: { output: release, buildResources: build }
+files: [dist/**, package.json, "!node_modules/**"]
+electronLanguages: [en-US]
+publish: { provider: github, releaseType: release }
+win:
+  target: [{ target: nsis, arch: [x64] }]
+  icon: build/icon.ico
+nsis:
+  oneClick: false
+  perMachine: false
+  allowToChangeInstallationDirectory: true
+  createDesktopShortcut: true
+  artifactName: Wine-Notepad-Setup-${version}.${ext}
+  include: build/installer.nsh
