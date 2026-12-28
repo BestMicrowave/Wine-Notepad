@@ -1,5 +1,10 @@
 // Finds new versions on the project's GitHub releases page and installs them.
+import { shell } from 'electron';
 import { autoUpdater } from 'electron-updater';
+
+const DOWNLOADS = 'https://github.com/BestMicrowave/Wine-Notepad/releases/latest';
+// macOS only lets an app replace itself if Apple knows its maker, so there the user downloads it.
+const BY_HAND = process.platform === 'darwin';
 
 const CHECK_EVERY = 6 * 60 * 60 * 1000;
 
@@ -26,12 +31,13 @@ export function initUpdates({ app, tell, saveAll, carryOn }) {
     try {
       const result = await autoUpdater.checkForUpdates();
       found = result?.isUpdateAvailable ? result.updateInfo.version : null;
-      return found ? { state: 'available', version: found } : { state: 'current' };
+      return found ? { state: 'available', version: found, byHand: BY_HAND } : { state: 'current' };
     } catch { return { state: 'failed' }; }
   }
 
   async function install() {
     if (!found || installing) return;
+    if (BY_HAND) { shell.openExternal(DOWNLOADS); return; }
     installing = true;
     try {
       tell({ state: 'downloading', version: found, percent: 0 });

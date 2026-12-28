@@ -10,8 +10,9 @@ function bar(text, ...buttons) {
 }
 const later = ['Later', () => bar('')];
 
-function draw({ state, version, percent }) {
-  if (state === 'available') bar(`${APP_NAME} ${version} is available.`, ['Update now', api.installUpdate], later);
+function draw({ state, version, percent, byHand }) {
+  if (state === 'available' && byHand) bar(`${APP_NAME} ${version} is available. Download it and put it in place of this one.`, ['Download', () => { api.installUpdate(); bar(''); }], later);
+  else if (state === 'available') bar(`${APP_NAME} ${version} is available.`, ['Update now', api.installUpdate], later);
   else if (state === 'downloading') bar(`Downloading ${APP_NAME} ${version}, ${percent}% done. You can keep working.`);
   else if (state === 'restarting') bar('Restarting to finish the update. Your tabs will come back.');
   else if (state === 'broken') bar(`${APP_NAME} ${version} couldn't be installed. Your work is safe. Check your internet connection and try again.`, ['Try again', api.installUpdate], later);

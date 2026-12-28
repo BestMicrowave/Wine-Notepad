@@ -3,12 +3,12 @@ productName: Wine Notepad
 directories: { output: release, buildResources: build }
 files: [dist/**, package.json, "!node_modules/**"]
 afterPack: build/list-files.mjs
-extraFiles: [{ from: dist/licenses.txt, to: licenses.txt }]
-electronLanguages: [en-US]
+electronLanguages: [en-US, en]
 publish: { provider: github, releaseType: release }
 win:
   target: [{ target: nsis, arch: [x64] }]
   icon: build/icon.ico
+  extraFiles: [{ from: dist/licenses.txt, to: licenses.txt }]
 nsis:
   oneClick: false
   perMachine: false
@@ -16,3 +16,38 @@ nsis:
   createDesktopShortcut: true
   artifactName: Wine-Notepad-Setup-${version}.${ext}
   include: build/installer.nsh
+# Its AppImages start without FUSE 2, which most Linux systems no longer come with.
+toolsets: { appimage: 1.0.3 }
+mac:
+  # One download for Macs with Apple and with Intel chips.
+  target: [{ target: dmg, arch: [universal] }]
+  artifactName: Wine-Notepad-${version}-mac.${ext}
+  category: public.app-category.productivity
+  icon: build/icon.png
+  # Signed without a name. Macs with Apple chips run nothing unsigned, and a real signature needs a paid Apple account.
+  identity: '-'
+  hardenedRuntime: false
+  extraResources: [{ from: dist/licenses.txt, to: licenses.txt }]
+  extendInfo:
+    CFBundleDocumentTypes:
+      - CFBundleTypeName: Text
+        CFBundleTypeRole: Editor
+        LSHandlerRank: Alternate
+        LSItemContentTypes: [public.plain-text, public.text, public.source-code, public.script, public.log, net.daringfireball.markdown, public.json, public.xml, public.data]
+      - CFBundleTypeName: Folder
+        CFBundleTypeRole: Viewer
+        LSHandlerRank: None
+        LSItemContentTypes: [public.folder]
+linux:
+  target: [{ target: AppImage, arch: [x64] }, { target: deb, arch: [x64] }]
+  artifactName: Wine-Notepad-${version}-linux.${ext}
+  executableName: wine-notepad
+  syncDesktopName: true
+  icon: build/icon.png
+  category: Utility
+  synopsis: Text editor
+  maintainer: BestMicrowave <BestMicrowave@users.noreply.github.com>
+  extraFiles: [{ from: dist/licenses.txt, to: licenses.txt }]
+  mimeTypes: [text/plain, text/markdown, text/x-log, text/csv, text/css, text/html, text/xml, application/json, application/xml, application/x-yaml, application/x-shellscript, application/javascript]
+  desktop:
+    entry: { Categories: Utility;TextEditor;, Keywords: text;editor;notepad;notes; }

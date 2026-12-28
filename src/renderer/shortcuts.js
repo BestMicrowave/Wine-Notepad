@@ -1,10 +1,14 @@
 // The window where every command's shortcut can be changed.
 import { StandardKeyboardEvent } from 'monaco-editor/base/browser/keyboardEvent.js';
 import { $, ask, el } from './ui.js';
-import { allKeys, idOf, keyName, keysOf } from './keys.js';
+import { allKeys, idOf, keyName, keysOf, shown } from './keys.js';
+import { MAC } from './system.js';
 
 // These also work in every box you can type in, so nothing else can have them.
-const FIXED = { 'Ctrl+C': 'copies', 'Ctrl+X': 'cuts', 'Ctrl+V': 'pastes', 'Ctrl+Z': 'undoes', 'Ctrl+Y': 'redoes', 'Ctrl+A': 'selects everything', 'Alt+F4': 'closes the app' };
+const FIXED = MAC ? {
+  'Cmd+C': 'copies', 'Cmd+X': 'cuts', 'Cmd+V': 'pastes', 'Cmd+Z': 'undoes', 'Cmd+Shift+Z': 'redoes', 'Cmd+A': 'selects everything',
+  'Cmd+Q': 'closes the app', 'Cmd+H': 'hides the app', 'Cmd+Alt+H': 'hides the other apps', 'Cmd+M': 'puts the window in the Dock',
+} : { 'Ctrl+C': 'copies', 'Ctrl+X': 'cuts', 'Ctrl+V': 'pastes', 'Ctrl+Z': 'undoes', 'Ctrl+Y': 'redoes', 'Ctrl+A': 'selects everything', 'Alt+F4': 'closes the app' };
 
 let app; // { commands, settings, save, ed, focusEditor }
 let editing = null; // { command, keys }
@@ -68,30 +72,30 @@ function pressed(e) {
   if (e.key === 'Escape' || (e.key === 'Tab' && !e.ctrlKey && !e.altKey)) return;
   e.preventDefault();
   e.stopPropagation();
-  if (e.key === 'Enter' && !e.ctrlKey && !e.altKey && !e.shiftKey) { if (editing.keys && !editing.partial) give(editing.command, [editing.keys]); return; }
+  if (e.key === 'Enter' && !e.ctrlKey && !e.metaKey && !e.altKey && !e.shiftKey) { if (editing.keys && !editing.partial) give(editing.command, [editing.keys]); return; }
   if (['Control', 'Shift', 'Alt', 'Meta', 'AltGraph'].includes(e.key)) return;
   const name = keyName(e);
   editing.partial = false;
   const starts = editing.keys && !editing.keys.includes(' ') && app.commands().some((c) => allKeys(c).some((k) => k.startsWith(`${editing.keys} `)));
   if (!name) Object.assign(editing, { keys: null, note: 'Those keys type a character on your keyboard. Try others.' });
-  else if (!/^(Ctrl|Alt)\+|^(Shift\+)?F\d+$/.test(name)) Object.assign(editing, { keys: null, note: 'Start with Ctrl or Alt, or use a function key such as F6.' });
-  else if (!starts && FIXED[name]) Object.assign(editing, { keys: null, note: `${name} always ${FIXED[name]}, so it can't be changed.` });
+  else if (!/^(Ctrl|Cmd|Alt)\+|^(Shift\+)?F\d+$/.test(name)) Object.assign(editing, { keys: null, note: `Start with ${MAC ? 'Command, Option or Control' : 'Ctrl or Alt'}, or use a function key such as F6.` });
+  else if (!starts && FIXED[name]) Object.assign(editing, { keys: null, note: `${shown(name)} always ${FIXED[name]}, so it can't be changed.` });
   else {
     const keys = starts ? `${editing.keys} ${name}` : name;
     const taken = takenBy(keys, e);
     const first = !starts && app.commands().some((c) => allKeys(c).some((k) => k.startsWith(`${keys} `)));
-    Object.assign(editing, { keys, note: first ? `${keys} starts other shortcuts, so press a second one too, such as Ctrl+Q.` : taken ? `${keys} is already used by "${taken}", which will lose it.` : '', partial: first });
+    Object.assign(editing, { keys, note: first ? `${shown(keys)} starts other shortcuts, so press a second one too, such as ${shown(MAC ? 'Cmd+J' : 'Ctrl+Q')}.` : taken ? `${shown(keys)} is already used by "${taken}", which will lose it.` : '', partial: first });
   }
   draw();
 }
 
 function draw() {
   const words = $('keys-filter').value.toLowerCase().split(/\s+/).filter(Boolean);
-  const list = app.commands().filter((c) => !(c.hidden && !c.keys) && words.every((w) => `${nameOf(c)} ${keysOf(c)}`.toLowerCase().includes(w)));
+  const list = app.commands().filter((c) => !(c.hidden && !c.keys) && words.every((w) => `${nameOf(c)} ${keysOf(c)} ${allKeys(c)}`.toLowerCase().includes(w)));
   const scroll = $('keys-list').scrollTop;
   $('keys-list').replaceChildren(...list.map((c) => (editing && idOf(c) === idOf(editing.command) ? editRow(c) : el('div', { class: 'k-row' },
     el('span', { class: 'k-name' }, nameOf(c)),
-    el('span', { class: 'k-keys' }, allKeys(c).join(' or ') || c.hint || ''),
+    el('span', { class: 'k-keys' }, allKeys(c).map(shown).join(' or ') || keysOf(c)),
     chosen(c) && el('button', { class: 'btn', onclick: () => reset(c) }, 'Put back'),
     el('button', { class: 'btn', 'aria-label': `Change the shortcut of ${nameOf(c)}`, onclick: () => { editing = { command: c, keys: null, note: '' }; draw(); } }, 'Change')))));
   if (!list.length) $('keys-list').append(el('div', { class: 'p-none' }, 'No command matches.'));
@@ -101,7 +105,7 @@ function draw() {
 }
 const editRow = (c) => el('div', { class: 'k-row editing' },
   el('span', { class: 'k-name' }, nameOf(c)),
-  el('div', { class: 'k-press', tabIndex: 0, onkeydown: pressed }, editing.keys || 'Press the keys you want'),
+  el('div', { class: 'k-press', tabIndex: 0, onkeydown: pressed }, (editing.keys && shown(editing.keys)) || 'Press the keys you want'),
   el('button', { class: 'btn primary', disabled: !editing.keys || !!editing.partial, onclick: () => give(c, [editing.keys]) }, 'Use'),
   allKeys(c).length > 0 && el('button', { class: 'btn', onclick: () => give(c, []) }, 'Remove'),
   el('button', { class: 'btn', onclick: stop }, 'Cancel'),

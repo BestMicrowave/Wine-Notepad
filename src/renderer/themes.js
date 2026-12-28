@@ -22,7 +22,7 @@ export const THEMES = {
   },
 };
 
-// system: the light or dark mode of Windows picked this theme.
+// system: the light or dark mode of the system picked this theme.
 export function applyTheme(monaco, name, system = false) {
   const { dark, ui, code } = THEMES[name];
   for (const [key, value] of Object.entries(ui)) document.documentElement.style.setProperty(`--${key}`, value);

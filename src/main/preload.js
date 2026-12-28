@@ -46,6 +46,8 @@ contextBridge.exposeInMainWorld('api', {
   checkUpdate: invoke('update:check'),
   installUpdate: () => { ipcRenderer.invoke('update:install'); },
   startUpdates: invoke('update:start'),
+  setMenu: invoke('menu:set'),
+  onMenu: on('menu'),
   onUpdate: on('update'),
   onOpen: on('open-paths'),
   onDirChanged: on('dir-changed'),

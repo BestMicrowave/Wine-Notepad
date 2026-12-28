@@ -19,7 +19,7 @@ const marks = new WeakMap(); // editor to its underlines
 const checks = new WeakMap(); // editor to the number of its latest check
 
 const language = () => app.settings.spellingLanguage || (/^en-(GB|AU|NZ|IE|IN|ZA)/i.test(app.systemLanguage) ? 'en-GB' : 'en-US');
-// Until the user chooses, it is on for people whose Windows is in English.
+// Until the user chooses, it is on for people whose system is in English.
 export const spellingOn = () => app.settings.spelling ?? /^en\b/i.test(app.systemLanguage);
 const added = (word) => app.settings.words.includes(plain(word));
 const plain = (word) => word.replaceAll('’', "'").toLowerCase();

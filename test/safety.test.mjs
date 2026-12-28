@@ -5,7 +5,7 @@ import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync 
 import { execFileSync } from 'node:child_process';
 import path from 'node:path';
 import iconv from 'iconv-lite';
-import { makeApp, until } from './harness.mjs';
+import { mac, makeApp, until } from './harness.mjs';
 
 const app = makeApp();
 const { root, launch, start, quit, stub, key, type, tabs, text, command, answer } = app;
@@ -195,7 +195,7 @@ test('replacing in a folder leaves other tabs alone', async () => {
   await page.click('#s-replace-go'); await answer('Replace');
   await until(() => read(file('inside.txt')) === 'title');
   await key('Escape');
-  assert.match(await text(), /^name/);
+  await until(async () => /^name/.test(await text()));
   await key('Control+Shift+F'); await page.click('#s-scope'); await page.fill('#s-query', 'name'); await key('Enter');
   await until(async () => (await page.locator('.hit-file').allTextContents()).join().includes('outside.txt'));
   await page.click('#s-scope'); await key('Escape');
@@ -207,14 +207,14 @@ test('sorting keeps the final line break at the end', async () => {
   await until(() => read(file('sort.txt')) === 'a\nb\n');
 });
 
-test('Alt codes on the number pad do not switch tabs', async () => {
+test('Alt codes on the number pad do not switch tabs', { skip: mac && 'a Mac has no Alt codes' }, async () => {
   const was = await active();
   await page.keyboard.down('Alt'); for (const n of [1, 2, 3]) await key(`Numpad${n}`); await page.keyboard.up('Alt');
   assert.equal(await active(), was);
   await until(async () => await page.locator('#menu').isVisible() === false);
 });
 
-test('closing tabs while Ctrl is held after Ctrl+Tab leaves Go to file working', async () => {
+test('closing tabs while Ctrl is held after Ctrl+Tab leaves Go to file working', { skip: mac && 'tabs close with Command there' }, async () => {
   await page.keyboard.down('Control');
   await key('Tab');
   while ((await tabs()).length) { await key('w'); await page.waitForTimeout(150); if (await page.locator('#ask').isVisible()) await answer("Don't save"); }

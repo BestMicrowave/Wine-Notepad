@@ -1,0 +1,72 @@
+# Tests every push on Linux and builds the Linux packages. Publishing a release adds them to that release.
+# Branches whose names start with try- are tested too.
+name: Linux
+
+on:
+  push:
+    branches: [main, 'try-*']
+  release:
+    types: [published]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      - run: npm test
+      - run: xvfb-run -a npm run test:app
+
+  package:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      - run: npm run dist:linux
+      - run: sudo apt-get install -y desktop-file-utils ./release/*.deb
+      - run: xvfb-run -a npm run test:linux
+      - run: xvfb-run -a node --test test/app.test.mjs
+        env:
+          APP_BIN: /usr/bin/wine-notepad
+      - uses: actions/upload-artifact@v7
+        with:
+          name: Wine-Notepad-linux
+          path: |
+            release/*.AppImage
+            release/*.deb
+
+  release:
+    if: github.event_name == 'release'
+    needs: [test, package]
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      - name: Check that the tag matches the version
+        run: test "${GITHUB_REF_NAME#v}" = "$(node -p "require('./package.json').version")"
+      - run: node build.mjs
+      - run: npx electron-builder --linux --publish always
+        env:
+          GH_TOKEN: ${{ github.token }}
+          EP_GH_IGNORE_TIME: 'true' # otherwise a re-run two hours later adds nothing

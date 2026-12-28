@@ -1,6 +1,7 @@
 // The folder tree.
 import { $, ask, el, say, showMenu } from './ui.js';
 import { baseName, dirName, docs, env, join, samePath, within } from './docs.js';
+import { badName, SHOW_FILE, SYSTEM, TRASH } from './system.js';
 
 const api = window.api;
 const expanded = new Set();
@@ -70,9 +71,9 @@ const fileMenu = (path) => [
   null,
   { label: 'Rename…', run: () => renamePath(path) },
   { label: 'Copy path', run: () => navigator.clipboard.writeText(path) },
-  { label: 'Show in File Explorer', run: () => api.reveal(path) },
+  { label: SHOW_FILE, run: () => api.reveal(path) },
   null,
-  { label: 'Move to Recycle Bin', run: () => trashPath(path) },
+  { label: `Move to ${TRASH}`, run: () => trashPath(path) },
 ];
 const folderMenu = (path, root = false) => [
   { label: 'New file…', run: () => createIn(path, false) },
@@ -80,20 +81,18 @@ const folderMenu = (path, root = false) => [
   { label: 'Find in this folder…', run: () => actions.findIn(path) },
   null,
   { label: 'Copy path', run: () => navigator.clipboard.writeText(path) },
-  { label: 'Show in File Explorer', run: () => api.reveal(path) },
+  { label: SHOW_FILE, run: () => api.reveal(path) },
   null,
   ...(root ? [{ label: 'Close folder', run: actions.closeFolder }] : [
     { label: 'Rename…', run: () => renamePath(path) },
-    { label: 'Move to Recycle Bin', run: () => trashPath(path) },
+    { label: `Move to ${TRASH}`, run: () => trashPath(path) },
   ]),
 ];
-
-const badName = (name) => /[<>:"/\\|?*\x00-\x1f]/.test(name) || /[. ]$/.test(name);
 
 async function createIn(dir, isDir) {
   const name = await ask({ title: isDir ? 'New folder' : 'New file', input: '', buttons: ['Create', 'Cancel'] });
   if (!name) return;
-  if (badName(name)) return say(`Windows doesn't allow the name "${name}".`);
+  if (badName(name)) return say(`${SYSTEM} doesn't allow the name "${name}".`);
   const path = join(dir, name);
   const r = await api.create(path, isDir);
   if (r?.error) return say(`Couldn't create ${name}. ${r.error}`);
@@ -106,7 +105,7 @@ export async function renamePath(path) {
   const old = baseName(path);
   const name = await ask({ title: `Rename ${old}`, input: old, buttons: ['Rename', 'Cancel'] });
   if (!name || name === old) return;
-  if (badName(name)) return say(`Windows doesn't allow the name "${name}".`);
+  if (badName(name)) return say(`${SYSTEM} doesn't allow the name "${name}".`);
   const to = join(dirName(path), name);
   const r = await api.rename(path, to);
   if (r?.error) return say(`Couldn't rename ${old}. ${r.error}`);
@@ -119,7 +118,7 @@ async function trashPath(path) {
   const name = baseName(path);
   const r = await api.trash(path);
   if (r?.error) return say(`Couldn't delete ${name}. ${r.error}`);
-  say(`Moved ${name} to the Recycle Bin`);
+  say(`Moved ${name} to the ${TRASH}`);
   actions.trashed(path);
   drawTree();
 }

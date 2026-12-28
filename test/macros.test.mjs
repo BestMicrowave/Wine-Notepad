@@ -1,10 +1,10 @@
 // Recording and running macros, and changing shortcuts, in the real app.
 import test, { after, before } from 'node:test';
 import assert from 'node:assert/strict';
-import { makeApp, until } from './harness.mjs';
+import { mac, makeApp, until } from './harness.mjs';
 
 const app = makeApp();
-const { launch, quit, key, type, command, shot, answer } = app;
+const { launch, quit, key, type, command, shot, answer, menu } = app;
 let page;
 
 const message = (words) => until(async () => (await page.locator('#st-msg').textContent()).includes(words));
@@ -131,15 +131,13 @@ test('a saved macro gets a menu entry and a shortcut, and both last', async () =
   await command('Preferences: Keyboard shortcuts');
   await page.fill('#keys-filter', 'quote'); await page.getByRole('button', { name: 'Change the shortcut of Macro: Quote line' }).click();
   await key('Alt+q'); await key('Enter');
-  await until(async () => (await page.locator('.k-keys').allTextContents()).join() === 'Alt+Q');
+  await until(async () => (await page.locator('.k-keys').allTextContents()).join() === (mac ? '⌥Q' : 'Alt+Q'));
   await page.click('#keys-close');
   await key('Alt+q');
   await becomes('> one\n> two');
   await quit(); page = await launch('--lang=en-US');
-  await page.locator('#menubar button', { hasText: 'Macro' }).click();
-  assert.equal(await page.locator('#menu button').last().textContent(), 'Quote lineAlt+Q');
-  await shot('macro-menu');
-  await key('Escape');
+  const last = (await menu('Macro')).at(-1);
+  assert.deepEqual([last.label, last.keys], ['Quote line', 'Alt+Q']);
   await start('three'); await key('Alt+q');
   await becomes('> three');
   await command('Macro: Rename or delete macros'); await type('rename'); await key('Enter');
@@ -148,9 +146,7 @@ test('a saved macro gets a menu entry and a shortcut, and both last', async () =
   await becomes('> four');
   await command('Macro: Rename or delete macros'); await type('delete'); await key('Enter');
   await message('Deleted "Quote it"');
-  await page.locator('#menubar button', { hasText: 'Macro' }).click();
-  assert.doesNotMatch((await page.locator('#menu button').allTextContents()).join(), /Quote/);
-  await key('Escape');
+  await until(async () => !(await menu('Macro')).some((i) => i.label.includes('Quote')));
 });
 
 test('shortcuts can be changed, with a warning when they are taken', async () => {
@@ -159,7 +155,7 @@ test('shortcuts can be changed, with a warning when they are taken', async () =>
   await command('Preferences: Keyboard shortcuts');
   await change('reverse lines', 'Tools: Reverse lines');
   await key('r');
-  assert.match(await note(), /Start with Ctrl or Alt/);
+  assert.match(await note(), /Start with (Ctrl or Alt|Command, Option or Control)/);
   await key('Control+c');
   assert.match(await note(), /always copies/);
   await key('Control+Enter');
@@ -167,7 +163,7 @@ test('shortcuts can be changed, with a warning when they are taken', async () =>
   await key('Control+k');
   assert.match(await note(), /press a second one/);
   await key('Control+b');
-  assert.match(await note(), /Ctrl\+K Ctrl\+B is already used by "View: Sidebar"/);
+  assert.match(await note(), /(Ctrl\+K Ctrl\+B|⌘K ⌘B) is already used by "View: Sidebar"/);
   await key('Control+Shift+k');
   assert.match(await note(), /already used by "Edit: Delete line"/);
   await shot('shortcuts');
@@ -178,9 +174,7 @@ test('shortcuts can be changed, with a warning when they are taken', async () =>
   await start('one\ntwo\nthree');
   await key('Control+Shift+k');
   await becomes('three\ntwo\none');
-  await page.locator('#menubar button', { hasText: 'Tools' }).click();
-  assert.match(await page.locator('#menu button', { hasText: 'Reverse lines' }).textContent(), /Ctrl\+Shift\+K/);
-  await key('Escape');
+  await until(async () => (await menu('Tools')).find((i) => i.label === 'Reverse lines').keys === (mac ? 'Cmd+Shift+K' : 'Ctrl+Shift+K'));
   await command('Preferences: Keyboard shortcuts');
   await page.click('#keys-reset'); await answer('Put them back');
   await page.click('#keys-close');

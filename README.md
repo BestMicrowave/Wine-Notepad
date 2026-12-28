@@ -1,12 +1,20 @@
 # <img src=".github/readme-icon.png" alt="" width="48" align="absmiddle"> Wine Notepad
 
-Wine Notepad is a text editor for Windows and a clone of [Sublime Text](https://www.sublimetext.com) and [Notepad++](https://notepad-plus-plus.org). It pairs Sublime Text's command palette and multiple cursors with Notepad++'s macros, file compare, bookmarks and line tools.
+Wine Notepad is a text editor for Windows and Linux, and a clone of [Sublime Text](https://www.sublimetext.com) and [Notepad++](https://notepad-plus-plus.org). It pairs Sublime Text's command palette and multiple cursors with Notepad++'s macros, file compare, bookmarks and line tools.
 
 ## Download
 
-Get the installer from the [latest release](https://github.com/BestMicrowave/Wine-Notepad/releases/latest). It needs 64-bit Windows 10 or later.
+Get it from the [latest release](https://github.com/BestMicrowave/Wine-Notepad/releases/latest).
 
-Windows may warn about an unknown publisher, because the installer isn't signed. Choose **More info**, then **Run anyway**.
+| System | File | Needs |
+| --- | --- | --- |
+| Windows | `Wine-Notepad-Setup-….exe` | 64-bit Windows 10 or later |
+| Ubuntu, Debian, Linux Mint | `Wine-Notepad-…-linux.deb` | A 64-bit Intel or AMD processor |
+| Other Linux systems | `Wine-Notepad-…-linux.AppImage` | A 64-bit Intel or AMD processor |
+
+**Windows** may warn about an unknown publisher, because the installer isn't signed. Choose **More info**, then **Run anyway**.
+
+**On Linux**, open the `.deb` with your software installer. For the AppImage, turn on "Allow running as a program" in the file's properties, then open it.
 
 After that, Wine Notepad offers new versions itself. To look for one, choose **Preferences > Check for updates**.
 
@@ -18,7 +26,7 @@ After that, Wine Notepad offers new versions itself. To look for one, choose **P
 * Go to any file (`Ctrl+P`), line (`Ctrl+G`) or symbol (`Ctrl+R`)
 * Edit in several places at once (`Ctrl+D`, `Alt+F3`, `Ctrl+Shift+L`)
 * Folder sidebar, minimap, split view (`Alt+Shift+2`) and pinned tabs
-* Four colour themes, or let the app match Windows' light or dark mode
+* Four colour themes, or let the app match your system's light or dark mode
 * Your own shortcuts for any command, under **Preferences > Keyboard shortcuts**
 
 **From Notepad++**
@@ -30,7 +38,7 @@ After that, Wine Notepad offers new versions itself. To look for one, choose **P
 * Bookmarks (`Ctrl+F2` to set one, `F2` for the next)
 * Sort lines, and remove duplicate lines, empty lines or trailing spaces
 * Change a file's encoding and line endings
-* Right-click a file and choose **Edit with Wine Notepad**, or make it the default with **Preferences > Open .txt files by default**
+* Right-click a file and choose **Edit with Wine Notepad**, or make it the default with **Preferences > Open .txt files by default** (Windows)
 * Follow a log file as it grows, with **View > Follow the end of the file**
 * Keep the window above others, with **View > Always on top**
 * Print (`Ctrl+Alt+P`)
@@ -43,7 +51,7 @@ After that, Wine Notepad offers new versions itself. To look for one, choose **P
 
 **For notes**
 
-* `Ctrl+Alt+N` starts a note that saves itself as you type, in `Documents\Wine Notepad`
+* `Ctrl+Alt+N` starts a note that saves itself as you type, in the `Wine Notepad` folder of your Documents
 * `Ctrl+Alt+O` opens an earlier note, and `Ctrl+Alt+F` searches all of them
 * Markdown preview, with pictures and checklists you can tick (`Ctrl+Shift+M`)
 * Spell check for notes, Markdown and plain text, in US or UK English. Right-click an underlined word for suggestions, or press `F7` for the next one. It works offline.
@@ -59,7 +67,7 @@ Bugs and ideas are on the [issues page](https://github.com/BestMicrowave/Wine-No
 1. Start with a short **subject** that identifies the problem.
 2. Describe what happened and what you expected instead.
 3. List the **steps** that make it happen, with a sample of the text if that matters.
-4. Include your Windows version and your Wine Notepad version, which is under **Preferences > About Wine Notepad**.
+4. Include your system and its version, and your Wine Notepad version, which is under **Preferences > About Wine Notepad**.
 
 ## Filing a feature request
 
@@ -71,7 +79,7 @@ Bugs and ideas are on the [issues page](https://github.com/BestMicrowave/Wine-No
 
 You need [Git](https://git-scm.com) and [Node.js](https://nodejs.org) 24 or later.
 
-```powershell
+```
 git clone https://github.com/BestMicrowave/Wine-Notepad.git
 cd Wine-Notepad
 npm install
@@ -80,17 +88,17 @@ npm start
 
 * `npm run lint` checks the code.
 * `npm test` runs the unit tests, and `npm run test:app` drives the real app.
-* `npm run dist` builds the installer into `release/`.
-* `npm run test:installer` installs, updates and uninstalls that build. GitHub runs it, and it isn't meant for a computer where you use the app.
+* `npm run dist` builds the Windows installer into `release/`. `npm run dist:linux` builds the Linux packages, and needs Linux. `npm run dist:mac` builds a Mac version that hasn't been tested yet, and needs a Mac.
+* `npm run test:installer` installs, updates and uninstalls the Windows build, and `npm run test:linux` starts the Linux ones. GitHub runs them, and they aren't meant for a computer where you use the app.
 
 `src/main` reads and writes files, `src/renderer` is the window, and `src/shared` is code that both use. The app is built on [Electron](https://www.electronjs.org) and the [Monaco editor](https://github.com/microsoft/monaco-editor).
 
 ### Releasing
 
 1. Raise the version with `npm version patch --no-git-tag-version` and push it to `main`.
-2. [Publish a release](https://github.com/BestMicrowave/Wine-Notepad/releases/new) whose tag matches the version, such as `v0.1.7`. Leave **Set as a pre-release** unticked, because the app only offers full releases.
+2. [Publish a release](https://github.com/BestMicrowave/Wine-Notepad/releases/new) whose tag matches the version, such as `v0.1.8`. Leave **Set as a pre-release** unticked, because the app only offers full releases.
 
-GitHub then tests the app on Windows, builds the installer and adds it to the release. Installed copies offer the update within six hours, or the next time they start.
+GitHub then tests and builds the app on Windows and Linux, and adds the files to the release. Installed copies offer the update within six hours, or the next time they start.
 
 ---
 

@@ -1,0 +1,70 @@
+# Tests the app on Macs and builds the Mac app. It only runs when started by hand, under Actions,
+# and releases don't include the result, because the app hasn't been tested on a Mac yet.
+# GitHub often has no Mac free, and gives up after 15 minutes. "Re-run failed jobs" tries again.
+name: Mac
+
+on: workflow_dispatch
+
+permissions:
+  contents: read
+
+jobs:
+  # One download runs on both chips. It is built on Intel because those Macs are easier to get.
+  build:
+    runs-on: macos-26-intel
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      - run: npm test
+      - run: npm run test:app
+      - run: npm run dist:mac
+      - name: Install it the way a user would
+        run: |
+          hdiutil attach -nobrowse -mountpoint /tmp/dmg release/*.dmg
+          cp -R "/tmp/dmg/Wine Notepad.app" /Applications/
+          hdiutil detach /tmp/dmg
+          codesign --verify --deep --strict --verbose=2 "/Applications/Wine Notepad.app"
+          lipo -archs "/Applications/Wine Notepad.app/Contents/MacOS/Wine Notepad"
+      - run: node --test test/app.test.mjs test/mac.test.mjs
+        env:
+          APP_BIN: /Applications/Wine Notepad.app/Contents/MacOS/Wine Notepad
+          REAL_KEYS: 'true'
+      - uses: actions/upload-artifact@v7
+        with:
+          name: Wine-Notepad-mac
+          path: |
+            release/*.dmg
+            release/*.blockmap
+            release/latest-mac.yml
+
+  apple-chip:
+    needs: build
+    runs-on: macos-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      - uses: actions/download-artifact@v8
+        with:
+          name: Wine-Notepad-mac
+          path: release
+      - name: Install it the way a user would
+        run: |
+          hdiutil attach -nobrowse -mountpoint /tmp/dmg release/*.dmg
+          cp -R "/tmp/dmg/Wine Notepad.app" /Applications/
+          hdiutil detach /tmp/dmg
+          codesign --verify --deep --strict --verbose=2 "/Applications/Wine Notepad.app"
+          lipo -archs "/Applications/Wine Notepad.app/Contents/MacOS/Wine Notepad"
+      - run: node --test test/app.test.mjs test/mac.test.mjs
+        env:
+          APP_BIN: /Applications/Wine Notepad.app/Contents/MacOS/Wine Notepad
+          REAL_KEYS: 'true'

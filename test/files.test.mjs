@@ -3,10 +3,10 @@ import test, { after, before } from 'node:test';
 import assert from 'node:assert/strict';
 import { appendFileSync, existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
-import { makeApp, until } from './harness.mjs';
+import { mac, makeApp, until } from './harness.mjs';
 
 const app = makeApp();
-const { root, launch, quit, stub, key, type, tabs, text, command, shot, answer } = app;
+const { root, launch, quit, stub, key, type, tabs, text, command, shot, answer, menu } = app;
 const work = path.join(root, 'work');
 const notes = path.join(root, 'notes');
 const file = (name) => path.join(work, name);
@@ -65,7 +65,7 @@ test('a deleted file can be recovered, and saving puts it back', async () => {
   await until(async () => (await items())[0] === 'story.txt');
   await key('Enter');
   await until(async () => (await notice()).includes('moved or deleted'));
-  assert.match(await text(), /Third draft/);
+  await until(async () => (await text()).includes('Third draft'));
   await page.locator('#notice button').click();
   await until(() => existsSync(file('story.txt')) && read('story.txt') === 'Third draft');
 });
@@ -207,7 +207,7 @@ test('following a log shows new lines and keeps to the end', async () => {
   await key('Control+Home');
   await until(async () => /start/.test(await text()));
   appendFileSync(file('app.log'), 'while reading\n'); await page.waitForTimeout(1200);
-  assert.match(await text(), /start/);
+  await until(async () => /start/.test(await text()));
   await key('Control+End');
   await until(async () => /while reading/.test(await text()));
   // A log that starts over is read again.
@@ -248,7 +248,7 @@ test('checklists are ticked from the preview', async () => {
   await key('Control+S'); await key('Control+Shift+M');
 });
 
-test('Open recent lists earlier files, and can be cleared', async () => {
+test('Open recent lists earlier files, and can be cleared', { skip: mac && 'the menus of a Mac are tested in mac.test.mjs' }, async () => {
   await openMenu('File');
   await menuItem('Open recent').hover();
   await until(async () => page.locator('#submenu').isVisible());
@@ -268,10 +268,11 @@ test('Open recent lists earlier files, and can be cleared', async () => {
   await key('Escape');
 });
 
-test('the colours follow Windows once asked to', async () => {
+const match = `Match ${{ win32: 'Windows', darwin: 'macOS' }[process.platform] || 'Linux'}`;
+test('the colours follow the system once asked to', async () => {
   const theme = () => page.evaluate(() => getComputedStyle(document.documentElement).getPropertyValue('--bg'));
   await page.emulateMedia({ colorScheme: 'light' });
-  await command('Preferences: Colour theme'); await type('Match Windows'); await key('Enter');
+  await command('Preferences: Colour theme'); await type(match); await key('Enter');
   await until(async () => (await theme()) === '#ffffff');
   await page.emulateMedia({ colorScheme: 'dark' });
   await until(async () => (await theme()) === '#20262b');
@@ -282,7 +283,7 @@ test('the colours follow Windows once asked to', async () => {
   await page.emulateMedia({ colorScheme: 'light' }); await page.waitForTimeout(300);
   assert.equal(await theme(), '#0f1218');
   await page.emulateMedia({ colorScheme: 'dark' });
-  await command('Preferences: Colour theme'); await type('Match Windows'); await key('Enter'); await page.waitForTimeout(200);
+  await command('Preferences: Colour theme'); await type(match); await key('Enter'); await page.waitForTimeout(200);
   assert.equal(await theme(), '#0f1218');
   await command('Preferences: Colour theme'); await type('Harbor'); await key('Enter');
 });
@@ -291,9 +292,7 @@ test('always on top goes on and off', async () => {
   const onTop = () => app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].isAlwaysOnTop());
   await command('View: Always on top');
   await until(onTop);
-  await openMenu('View');
-  assert.match(await menuItem('Always on top').getAttribute('class'), /checked/);
-  await key('Escape');
+  await until(async () => (await menu('View')).find((i) => i.label === 'Always on top').checked);
   await command('View: Always on top');
   await until(async () => !(await onTop()));
 });

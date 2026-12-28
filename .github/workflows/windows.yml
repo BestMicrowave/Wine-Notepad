@@ -1,10 +1,11 @@
 # Tests every push on Windows. Publishing a release also builds the installer and adds it
 # to that release, which installed copies of the app then offer as an update.
+# Branches whose names start with try- are tested too.
 name: Windows
 
 on:
   push:
-    branches: [main]
+    branches: [main, 'try-*']
   release:
     types: [published]
   pull_request:

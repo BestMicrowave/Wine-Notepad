@@ -9,7 +9,9 @@ import { toggleTask, toHtml } from './markdown.js';
 import { printDocument } from './printing.js';
 import { initSpelling, nextMistake, pickSpelling, recheck, spellingOn, watchEditor } from './spelling.js';
 import { bindKeys, idOf, keysOf, useKeys } from './keys.js';
+import { forMac } from './mac-keys.js';
 import { initMenubar } from './menubar.js';
+import { MAC, SHOW_FILE, SYSTEM, WINDOWS } from './system.js';
 import { closeCompare, compare, compareEditor, comparing, goDifference, initCompare, updateCompare } from './compare.js';
 import { fileHistory, initHistory, recoverDeleted } from './history.js';
 import { initMacros, macroCommands, manageMacros, recording, runAction, runCommand, runLast, runTimes, runToEnd, saveMacro, steady, toggleRecording, watchForMacros } from './macros.js';
@@ -36,6 +38,7 @@ env.notesDir = boot.notesDir;
 env.folder = null;
 const session = boot.session?.tabs ? boot.session : null;
 let recent = [];
+let menuChanged = () => {};
 
 // ---- editors -----------------------------------------------------------
 
@@ -43,16 +46,16 @@ let recent = [];
 const ts = monaco.typescript || monaco.languages.typescript;
 for (const lang of [ts?.javascriptDefaults, ts?.typescriptDefaults]) lang?.setDiagnosticsOptions({ noSemanticValidation: true, noSuggestionDiagnostics: true });
 
-const darkWindows = matchMedia('(prefers-color-scheme: dark)');
+const darkSystem = matchMedia('(prefers-color-scheme: dark)');
 function drawTheme() {
-  if (settings.matchWindows) settings.theme = settings.themes[darkWindows.matches ? 'dark' : 'light'];
+  if (settings.matchWindows) settings.theme = settings.themes[darkSystem.matches ? 'dark' : 'light'];
   applyTheme(monaco, settings.theme, settings.matchWindows);
 }
-darkWindows.onchange = () => { if (settings.matchWindows) { drawTheme(); api.saveSettings(settings); } };
+darkSystem.onchange = () => { if (settings.matchWindows) { drawTheme(); api.saveSettings(settings); } };
 drawTheme();
 const editorOptions = () => ({
   fontSize: settings.fontSize,
-  fontFamily: `${settings.fontFamily ? `"${settings.fontFamily.replace(/["\\]/g, '')}", ` : ''}"Cascadia Mono", Consolas, "DejaVu Sans Mono", monospace`,
+  fontFamily: `${settings.fontFamily ? `"${settings.fontFamily.replace(/["\\]/g, '')}", ` : ''}"Cascadia Mono", Consolas, Menlo, "DejaVu Sans Mono", monospace`,
   wordWrap: settings.wrap ? 'on' : 'off',
   minimap: { enabled: settings.minimap, renderCharacters: false },
   renderWhitespace: settings.whitespace ? 'all' : 'selection',
@@ -262,7 +265,7 @@ const tabMenu = (doc) => [
     null,
     ...(D.isNote(doc) ? [] : [{ label: 'Rename…', run: () => renamePath(doc.path) }]),
     { label: 'Copy path', run: () => navigator.clipboard.writeText(doc.path) },
-    { label: 'Show in File Explorer', run: () => api.reveal(doc.path) },
+    { label: SHOW_FILE, run: () => api.reveal(doc.path) },
   ] : []),
 ];
 
@@ -469,6 +472,7 @@ function set(key, value) {
   settings[key] = value;
   applySettings();
   api.saveSettings(settings);
+  menuChanged();
 }
 function applySettings() {
   for (const e of editors) e?.updateOptions({ ...editorOptions(), ...steady() });
@@ -478,7 +482,17 @@ function applySettings() {
 }
 const toggle = (key) => () => set(key, !settings[key]);
 const zoom = (by) => () => set('fontSize', by ? Math.min(48, Math.max(7, settings.fontSize + by)) : SETTINGS.fontSize);
-addEventListener('wheel', (e) => { if (e.ctrlKey) { e.preventDefault(); e.stopPropagation(); zoom(e.deltaY < 0 ? 1 : -1)(); } }, { passive: false, capture: true });
+// Ctrl or Command with the wheel, or two fingers on a touchpad, which arrive as many tiny turns of it.
+let turned = 0;
+addEventListener('wheel', (e) => {
+  if (!e.ctrlKey && !(MAC && e.metaKey)) return;
+  e.preventDefault();
+  e.stopPropagation();
+  turned = Math.sign(turned) === Math.sign(e.deltaY) ? turned + e.deltaY : e.deltaY;
+  if (Math.abs(turned) < 30) return;
+  zoom(turned < 0 ? 1 : -1)();
+  turned = 0;
+}, { passive: false, capture: true });
 
 $('side-resize').onpointerdown = (e) => {
   e.target.setPointerCapture(e.pointerId);
@@ -497,12 +511,12 @@ function pickTheme() {
   const { dark, light } = settings.themes;
   const items = [
     ...Object.keys(THEMES).map((name) => ({ label: name, name, detail: THEMES[name].dark ? 'Dark' : 'Light', run: () => use(name) })),
-    { label: 'Match Windows', detail: `${light} while Windows is light, ${dark} while it is dark`, run: () => use(null) },
+    { label: `Match ${SYSTEM}`, detail: `${light} while ${SYSTEM} is light, ${dark} while it is dark`, run: () => use(null) },
   ];
   openPalette((query) => ({ query, items }), { placeholder: 'Choose a colour theme', onhover: (item) => applyTheme(monaco, item.name || settings.theme), oncancel: drawTheme });
 }
 async function pickFont() {
-  const name = await ask({ title: 'Editor font', text: 'Type the name of a font installed on this computer.', input: settings.fontFamily || 'Cascadia Mono', buttons: ['Use font', 'Cancel'] });
+  const name = await ask({ title: 'Editor font', text: 'Type the name of a font installed on this computer.', input: settings.fontFamily || (MAC ? 'Menlo' : 'Cascadia Mono'), buttons: ['Use font', 'Cancel'] });
   if (name) set('fontFamily', name);
 }
 function pickLanguage() {
@@ -586,7 +600,7 @@ async function openNote() {
   if (notes.error) return say(`Couldn't list your notes. ${notes.error}`);
   const day = new Intl.DateTimeFormat([], { dateStyle: 'medium', timeStyle: 'short' });
   const items = notes.map((n) => ({ label: n.title, detail: n.mtime ? day.format(n.mtime) : '', run: () => open(n.path) }));
-  openPalette((query) => ({ query, items, empty: notes.length ? 'No note matches.' : 'You have no notes yet. Press Ctrl+Alt+N to start one.' }), { placeholder: 'Open a note', oncancel: focusEditor });
+  openPalette((query) => ({ query, items, empty: notes.length ? 'No note matches.' : `You have no notes yet. Press ${keysFor('File: New note')} to start one.` }), { placeholder: 'Open a note', oncancel: focusEditor });
 }
 function jump(line, column = 1) {
   const doc = current();
@@ -603,7 +617,10 @@ function commandPalette() {
 
 // ---- commands ----------------------------------------------------------
 
-const c = (group, title, keys, run, more) => ({ group, title, keys, run, ...more });
+const c = (group, title, keys, run, more) => {
+  const command = { group, title, keys, run, ...more };
+  return MAC ? forMac(command) : command;
+};
 // macro: the command changes or moves through the text, so a macro can hold it.
 // 'seen' means macros notice what it does by themselves.
 const editorOnly = { inEditor: true, macro: true };
@@ -727,7 +744,7 @@ const ownCommands = [
   c('Preferences', 'Indentation…', null, pickIndent),
   c('Preferences', 'Encoding…', null, pickEncoding, { divider: true }),
   c('Preferences', 'Spelling…', null, pickSpelling),
-  c('Preferences', 'Open .txt files by default…', null, makeDefault, { divider: true, hidden: api.platform !== 'win32' }),
+  c('Preferences', 'Open .txt files by default…', null, makeDefault, { divider: true, hidden: !WINDOWS }),
   c('Preferences', 'Check for updates…', null, () => checkForUpdates(boot.version)),
   c('Preferences', `About ${APP_NAME}`, null, () => ask({ title: `${APP_NAME} ${boot.version}`, text: `Notes are kept in\n${env.notesDir}` })),
 ];
@@ -829,12 +846,13 @@ initMacros({
   // Takes the shortcut of a macro that is gone, or hands it to the macro's new name.
   dropKeys: (id, to) => { const { [id]: had, ...rest } = settings.keys; saveKeys(had && to ? { ...rest, [to]: had } : rest); },
 });
-initMenubar({ commands, run: runCommand, focusEditor });
+menuChanged = initMenubar({ commands, run: runCommand, focusEditor, editorFocused });
 const refreshKeys = bindKeys({ commands, run: runCommand, editorFocused, onChord: say });
 function saveKeys(keys) {
   set('keys', keys);
   useKeys(keys);
   refreshKeys();
+  menuChanged();
   drawEmpty();
 }
 initShortcuts({ commands, settings, save: saveKeys, ed, focusEditor });
@@ -846,6 +864,7 @@ function drawEmpty() {
   }));
 }
 drawEmpty();
+$('new-tab').title = `New file (${keysFor('File: New file')})`;
 
 // ---- drag and drop -----------------------------------------------------
 
@@ -887,6 +906,7 @@ initFind({
 let saveTimer = null;
 let restored = false;
 function saveSoon() {
+  menuChanged();
   if (restored) saveTimer ??= setTimeout(saveSession, 600);
 }
 function saveSession() {
@@ -907,10 +927,11 @@ api.onFlush(async () => {
   await api.saveSettings(settings);
   api.flushed();
 });
-// Files opened from Explorer wait until the last session is back, so none opens twice.
+// Files opened from another program wait until the last session is back, so none opens twice.
 const waiting = [...boot.open];
 api.onOpen((entries) => { if (restored) openMany(entries); else waiting.push(...entries); });
 
+document.body.classList.toggle('mac', MAC);
 applySettings();
 if (session) {
   recent = session.recent || [];

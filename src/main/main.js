@@ -2,12 +2,13 @@ import { app, BrowserWindow, clipboard, dialog, ipcMain, Menu, nativeTheme, net,
 import { mkdir, open, readdir, readFile, rename, rm, stat, writeFile } from 'node:fs/promises';
 import { existsSync, readFileSync, statSync, watch } from 'node:fs';
 import { Worker } from 'node:worker_threads';
-import { pathToFileURL } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import path from 'node:path';
 import { makePaths } from '../shared/paths.js';
 import { decode, detect } from './encoding.js';
 import { readText, writeText } from './files.js';
 import { makeHistory } from './history.js';
+import { drawMacMenu } from './mac-menu.js';
 import { migrate } from './migrate.js';
 import { picturePath } from './pictures.js';
 import { readAdded } from './tail.js';
@@ -15,6 +16,8 @@ import { initUpdates } from './updates.js';
 import { walk } from './walk.js';
 
 const RENDERER = path.join(__dirname, 'renderer');
+const MAC = process.platform === 'darwin';
+const SYSTEM = { win32: 'Windows', darwin: 'macOS' }[process.platform] || 'Linux';
 
 let win = null;
 let flushed = false;
@@ -42,10 +45,11 @@ const userFile = (...parts) => path.join(app.getPath('userData'), ...parts);
 const history = makeHistory(userFile('file-history'));
 const notesDir = () => process.env.WINE_NOTES_DIR || path.join(app.getPath('documents'), app.getName());
 
+const fromUrl = (url) => { try { return fileURLToPath(url); } catch { return url; } };
 function argPaths(argv, cwd) {
   return argv.slice(1)
     .filter((a) => !a.startsWith('-'))
-    .map((a) => path.resolve(cwd, a))
+    .map((a) => path.resolve(cwd, /^file:\/\//i.test(a) ? fromUrl(a) : a)) // Linux passes files as addresses
     .filter((p) => existsSync(p) && (app.isPackaged || p !== app.getAppPath()));
 }
 
@@ -93,7 +97,7 @@ function createWindow() {
     icon: path.join(__dirname, 'icon.png'),
     backgroundColor: '#20262b',
     titleBarStyle: 'hidden',
-    titleBarOverlay: { color: '#191e22', symbolColor: '#c9d1d3', height: 34 },
+    ...(MAC ? { trafficLightPosition: { x: 11, y: 10 } } : { titleBarOverlay: { color: '#191e22', symbolColor: '#c9d1d3', height: 34 } }),
     webPreferences: { preload: path.join(__dirname, 'preload.js'), sandbox: true, contextIsolation: true, spellcheck: false },
   });
   if (state.maximized) win.maximize();
@@ -137,6 +141,8 @@ app.on('second-instance', (_e, argv, cwd) => {
   sendPaths(argPaths(argv, cwd));
   if (win) { if (win.isMinimized()) win.restore(); win.focus(); }
 });
+// How a Mac passes on files opened from Finder, also while the app starts.
+app.on('open-file', (e, file) => { e.preventDefault(); sendPaths([file]); });
 app.on('window-all-closed', async () => {
   searchWorker?.terminate();
   await Promise.allSettled([...writeQueue.values(), history.settled()]);
@@ -144,7 +150,7 @@ app.on('window-all-closed', async () => {
 });
 
 app.whenReady().then(() => {
-  Menu.setApplicationMenu(null);
+  if (MAC) macMenu([{ items: [] }]); else Menu.setApplicationMenu(null);
   protocol.handle('app', (request) => {
     const url = new URL(request.url);
     const file = url.host === 'picture'
@@ -162,7 +168,7 @@ app.whenReady().then(() => {
       newNotes: notesDir(),
     });
   } catch (e) { migrationError = e.message; }
-  pendingPaths = argPaths(process.argv, process.cwd());
+  pendingPaths.push(...argPaths(process.argv, process.cwd()));
   createWindow();
   setTimeout(() => history.prune().catch(() => {}), 30000);
 });
@@ -171,7 +177,7 @@ app.whenReady().then(() => {
 
 // Errors cross as { error } so the window can show the plain reason.
 const REASONS = {
-  ENOENT: 'It no longer exists.', EACCES: 'Windows denied access to it.', EPERM: 'Windows denied access to it.',
+  ENOENT: 'It no longer exists.', EACCES: `${SYSTEM} denied access to it.`, EPERM: `${SYSTEM} denied access to it.`,
   EBUSY: 'Another program is using it.', ENOSPC: 'The disk is full.', EEXIST: 'Something with that name already exists.',
   EROFS: 'The drive is read-only.', EISDIR: 'It is a folder.', ENOTDIR: 'It is not a folder.',
 };
@@ -195,9 +201,14 @@ handle('boot', async () => {
   pendingPaths = [];
   return {
     session: saved, settings, backups, open, migrationError,
-    notesDir: notesDir(), version: app.getVersion(), language: app.getPreferredSystemLanguages()[0] || 'en-US',
+    notesDir: notesDir(), version: app.getVersion(), language: systemLanguage(),
   };
 });
+// C and POSIX are what a Linux system without a chosen language says. Its programs speak English.
+function systemLanguage() {
+  const [first] = app.getPreferredSystemLanguages();
+  return !first || /^(c|posix)\b/i.test(first) ? 'en-US' : first;
+}
 handle('session:save', (data) => writeAtomic(userFile('session.json'), JSON.stringify(data)));
 handle('settings:save', (data) => writeAtomic(userFile('settings.json'), JSON.stringify(data, null, 2)));
 handle('backup:write', (id, text) => writeAtomic(backupFile(id), text));
@@ -241,7 +252,7 @@ handle('history:forget', history.forget);
 handle('file:stat', (files) => Promise.all(files.map((f) => stat(f).then((s) => s.mtimeMs, () => null))));
 
 handle('dir:list', async (dir) => (await readdir(dir, { withFileTypes: true }))
-  .filter((e) => e.name !== '.git')
+  .filter((e) => e.name !== '.git' && e.name !== '.DS_Store')
   .map((e) => ({ name: e.name, path: path.join(dir, e.name), isDir: e.isDirectory() }))
   .sort((a, b) => b.isDir - a.isDir || a.name.localeCompare(b.name, undefined, { numeric: true })));
 handle('dir:index', async (dir) => {
@@ -266,7 +277,7 @@ handle('path:create', async (target, isDir) => {
   else { await mkdir(path.dirname(target), { recursive: true }); await writeFile(target, '', { flag: 'wx' }); }
 });
 handle('path:rename', async (from, to) => {
-  // Allow a change of letter case only, which Windows reports as already existing.
+  // Allow a change of letter case only, which Windows and macOS report as already existing.
   if (from.toLowerCase() !== to.toLowerCase() && existsSync(to)) throw Object.assign(new Error(), { code: 'EEXIST' });
   await rename(from, to);
   await history.renamed(from, to).catch(() => {});
@@ -330,17 +341,21 @@ handle('search:replace', (job) => runWorker({ ...job, history: job.keep && userF
 
 handle('clipboard:read', () => clipboard.readText());
 handle('clipboard:write', (text) => clipboard.writeText(text));
-// system: the window follows the light or dark mode of Windows, so it must be able to see it.
+// system: the window follows the light or dark mode of the system, so it must be able to see it.
 handle('window:chrome', ({ dark, system, color, symbolColor }) => {
   nativeTheme.themeSource = system ? 'system' : dark ? 'dark' : 'light';
-  win.setTitleBarOverlay?.({ color, symbolColor, height: 34 });
+  if (!MAC) win.setTitleBarOverlay({ color, symbolColor, height: 34 });
 });
-// Resolves once Windows' print window has closed. Changing your mind is not an error.
+// Resolves once the print window has closed. Changing your mind is not an error.
 handle('window:print', (title) => new Promise((resolve) => {
   win.webContents.print({ header: title }, (ok, reason) => resolve(ok || /cancel/i.test(reason) ? {} : { error: reason }));
 }));
 // Windows only lets people choose their default apps themselves. The name is the one build/installer.nsh registers.
 handle('window:default-apps', () => shell.openExternal(`ms-settings:defaultapps?registeredAppUser=${encodeURIComponent(app.getName())}`));
+const macMenu = (groups) => drawMacMenu({
+  name: app.getName(), groups, quit: () => app.quit(), choose: (id, byKeys) => win?.webContents.send('menu', id, byKeys),
+});
+handle('menu:set', macMenu);
 handle('window:on-top', (on) => { win.setAlwaysOnTop(on); return win.isAlwaysOnTop(); });
 handle('window:fullscreen', () => win.setFullScreen(!win.isFullScreen()));
 handle('window:quit', () => win.close());

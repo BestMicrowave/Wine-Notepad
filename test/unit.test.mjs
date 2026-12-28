@@ -12,6 +12,7 @@ import { makeHistory } from '../src/main/history.js';
 import { picturePath } from '../src/main/pictures.js';
 import { readAdded, wholeCharacters } from '../src/main/tail.js';
 import { keyName } from '../src/renderer/keys.js';
+import { forMac, inSymbols } from '../src/renderer/mac-keys.js';
 import { EXTRA_WORDS } from '../src/shared/extra-words.js';
 import { makePaths } from '../src/shared/paths.js';
 import { codeBlocks, makeSpeller, wordsIn } from '../src/shared/spelling.js';
@@ -120,6 +121,27 @@ test('shortcuts on different keyboards', () => {
   assert.equal(press('2', 'Numpad2', 'a'), null);
   assert.equal(press('ArrowUp', 'ArrowUp', 'cs'), 'Ctrl+Shift+Up');
   assert.equal(press('F2', 'F2', 'c'), 'Ctrl+F2');
+});
+
+test('shortcuts on a Mac', () => {
+  const press = (key, code, mods = '') => keyName({ key, code, ctrlKey: mods.includes('c'), altKey: mods.includes('a'), shiftKey: mods.includes('s'), metaKey: mods.includes('m'), getModifierState: () => false }, true);
+  assert.equal(press('s', 'KeyS', 'm'), 'Cmd+S');
+  assert.equal(press('q', 'KeyQ', 'c'), 'Ctrl+Q');
+  assert.equal(press('Dead', 'KeyN', 'ma'), 'Cmd+Alt+N'); // Option+N waits for a letter to put ˜ on
+  assert.equal(press('÷', 'Slash', 'ma'), 'Cmd+Alt+/');
+  assert.equal(press('™', 'Digit2', 'ma'), 'Cmd+Alt+2');
+  assert.equal(press('ы', 'KeyS', 'm'), 'Cmd+S'); // Russian
+  assert.equal(press('ArrowUp', 'ArrowUp', 'cm'), 'Ctrl+Cmd+Up');
+  const keys = (group, title, own, hint) => { const c = forMac({ group, title, keys: own, hint }); return c.hint || c.keys; };
+  assert.deepEqual(keys('File', 'Save', 'Ctrl+S'), ['Cmd+S']);
+  assert.deepEqual(keys('View', 'Sidebar', 'Ctrl+K Ctrl+B'), ['Cmd+K Cmd+B']);
+  assert.deepEqual(keys('Go', 'Tab 3', 'Alt+3'), ['Cmd+3']);
+  assert.deepEqual(keys('View', 'Larger text', ['Ctrl+=', 'Ctrl+Shift+=']), ['Cmd+=', 'Cmd+Shift+=']);
+  assert.equal(keys('Edit', 'Redo', null, 'Ctrl+Y'), 'Cmd+Shift+Z');
+  assert.equal(keys('Edit', 'Copy', null, 'Ctrl+C'), 'Cmd+C');
+  assert.equal(keys('File', 'Close folder', null), null);
+  assert.equal(inSymbols('Ctrl+Cmd+Alt+Shift+Up'), '⌃⌥⇧⌘↑');
+  assert.equal(inSymbols('Cmd+K Cmd+B'), '⌘K ⌘B');
 });
 
 const spelled = (line, markdown) => wordsIn(line, markdown).map((w) => w.word);

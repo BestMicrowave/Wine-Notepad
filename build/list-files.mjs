@@ -1,4 +1,4 @@
-// Runs once the app is packed. Lists its files for installer.nsh, so that uninstalling
+// Runs once the app is packed for Windows. Lists its files for installer.nsh, so that uninstalling
 // takes away those and nothing else.
 import { readdirSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
@@ -6,7 +6,8 @@ import path from 'node:path';
 // The installer adds these itself.
 const ADDED = ['resources\\app-update.yml', 'resources\\elevate.exe', 'uninstallerIcon.ico'];
 
-export default async function listFiles({ appOutDir, packager }) {
+export default async function listFiles({ appOutDir, packager, electronPlatformName }) {
+  if (electronPlatformName !== 'win32') return;
   const files = new Set(ADDED);
   const folders = [];
   for (const entry of readdirSync(appOutDir, { recursive: true, withFileTypes: true })) {

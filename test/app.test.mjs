@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { spawn } from 'node:child_process';
-import { binary, makeApp, until } from './harness.mjs';
+import { binary, mac, makeApp, until } from './harness.mjs';
 
 const app = makeApp();
 const { root, launch, quit, kill, stub, key, type, tabs, text, command, shot, answer } = app;
@@ -30,7 +30,7 @@ test('typing in a new tab names it from the first line', async () => {
 test('unsaved tabs come back after closing, without a prompt', async () => {
   await quit(); page = await launch();
   assert.deepEqual(await tabs(), ['shopping list']);
-  assert.match(await text(), /milk/);
+  await until(async () => /milk/.test(await text()));
 });
 
 test('unsaved text survives a crash', async () => {
@@ -38,7 +38,7 @@ test('unsaved text survives a crash', async () => {
   await page.waitForTimeout(900);
   await kill();
   page = await launch();
-  assert.match(await text(), /milk and eggs/);
+  await until(async () => /milk and eggs/.test(await text()));
 });
 
 test('open folder, open a file, highlight it', async () => {
@@ -105,7 +105,7 @@ test('changes from other programs load, and never overwrite unsaved edits', asyn
   await key('Control+Home'); await type('mine ');
   writeFileSync(file('src', 'app.js'), 'let outside = 2;\n');
   await until(() => page.locator('#notice').isVisible());
-  assert.match(await text(), /mine let outside = 1/);
+  await until(async () => /mine let outside = 1/.test(await text()));
   await page.locator('#notice button', { hasText: 'Keep mine' }).click();
   await until(() => readFileSync(file('src', 'app.js'), 'utf8') === 'mine let outside = 1;\n');
 });
@@ -181,7 +181,7 @@ test('bookmarks', async () => {
   await until(async () => await page.locator('.bookmark').count() === 1);
 });
 
-test('menus open by mouse and keyboard', async () => {
+test('menus open by mouse and keyboard', { skip: mac && 'the menus of a Mac are tested in mac.test.mjs' }, async () => {
   await page.locator('#menubar button', { hasText: 'View' }).click();
   await shot('menu');
   await page.locator('#menu button', { hasText: 'Word wrap' }).click();

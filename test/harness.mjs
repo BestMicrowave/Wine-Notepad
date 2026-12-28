@@ -11,6 +11,15 @@ import { _electron } from 'playwright-core';
 const packaged = process.env.APP_BIN;
 export const binary = { path: packaged || electronPath, args: packaged ? [] : ['.'] };
 
+export const mac = process.platform === 'darwin';
+// The tests press the keys used on Windows and Linux. A Mac has Command in place of Ctrl, and these.
+const ON_MAC = {
+  Home: 'Meta+ArrowLeft', End: 'Meta+ArrowRight', 'Control+Home': 'Meta+ArrowUp', 'Control+End': 'Meta+ArrowDown',
+  'Control+Shift+ArrowRight': 'Alt+Shift+ArrowRight', 'Control+G': 'Control+g', 'Control+q': 'Control+q', 'Control+Shift+q': 'Control+Shift+q',
+  'Control+Alt+H': 'Control+Meta+h', 'Control+Alt+F': 'Control+Meta+Shift+f', 'Control+Alt+D': 'Meta+Alt+c', 'Alt+Shift+Digit2': 'Meta+Alt+Digit2',
+};
+const pressed = (k) => (mac ? ON_MAC[k] ?? k.replace('Control+', 'Meta+') : k);
+
 export async function until(check, ms = 6000) {
   const end = Date.now() + ms;
   while (!(await check())) {
@@ -62,11 +71,24 @@ export function makeApp() {
     async dispose() { await app?.close().catch(() => {}); rmSync(root, { recursive: true, force: true }); },
     evaluate: (fn, arg) => app.evaluate(fn, arg),
     stub: (name, value) => app.evaluate(({ dialog }, [n, v]) => { dialog[n] = async () => v; }, [name, value]),
-    key: (k) => page.keyboard.press(k),
+    key: (k) => page.keyboard.press(pressed(k)),
     type: (t) => page.keyboard.type(t),
     tabs: () => page.locator('.tab .name').allTextContents(),
     text: async () => (await page.locator('.pane:not([hidden]) .view-lines').first().innerText()).replace(/\u00a0/g, ' '),
     async command(name) { await self.key('Control+Shift+P'); await self.type(name); await self.key('Enter'); await page.waitForTimeout(150); },
+    // What a menu of the menu bar shows: [{ label, keys, checked }].
+    async menu(name) {
+      if (mac) return app.evaluate(({ Menu }, n) => Menu.getApplicationMenu().items.find((i) => i.label === n).submenu.items.filter((i) => i.type !== 'separator').map((i) => ({ label: i.label, keys: i.accelerator || '', checked: i.checked })), name);
+      await page.locator('#menubar button', { hasText: name }).click();
+      const items = await page.locator('#menu button').evaluateAll((list) => list.map((b) => ({ label: b.querySelector('.label').textContent, keys: b.querySelector('.keys')?.textContent || '', checked: b.classList.contains('checked') })));
+      await page.keyboard.press('Escape');
+      return items;
+    },
+    async pick(name, label) {
+      if (mac) return app.evaluate(({ Menu }, [n, l]) => Menu.getApplicationMenu().items.find((i) => i.label === n).submenu.items.find((i) => i.label === l).click(), [name, label]);
+      await page.locator('#menubar button', { hasText: name }).click();
+      await page.locator('#menu button', { hasText: label }).click();
+    },
     answer: (label) => page.locator('#ask-buttons button', { hasText: label }).click(),
     shot: (name) => process.env.SHOTS && page.screenshot({ path: path.join(process.env.SHOTS, `${name}.png`) }),
   };

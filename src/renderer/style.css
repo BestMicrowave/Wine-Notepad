@@ -9,7 +9,9 @@ button { background: none; border: 0; padding: 0; }
 ::-webkit-scrollbar { width: 10px; height: 10px; }
 ::-webkit-scrollbar-thumb { background: color-mix(in srgb, var(--dim) 40%, transparent); border: 2px solid transparent; background-clip: padding-box; border-radius: 6px; }
 
-#titlebar { height: 34px; flex: none; display: flex; align-items: center; width: env(titlebar-area-width, 100%); app-region: drag; }
+#titlebar { height: 34px; flex: none; display: flex; align-items: center; margin-left: env(titlebar-area-x, 0px); width: env(titlebar-area-width, 100%); app-region: drag; }
+.mac #titlebar { padding: 0 72px; } /* the window buttons, and as much on the other side */
+.mac #menubar { display: none; }
 #menubar { display: flex; padding-left: 6px; app-region: no-drag; }
 #menubar button { padding: 4px 9px; border-radius: 4px; }
 #menubar button:hover, #menubar button.open { background: var(--raised); }
@@ -69,7 +71,7 @@ button { background: none; border: 0; padding: 0; }
 .markdown a { color: var(--accent); }
 .markdown img { max-width: 100%; }
 .markdown pre { background: var(--frame); padding: 12px 14px; border-radius: 6px; overflow: auto; }
-.markdown code { font-family: "Cascadia Mono", Consolas, monospace; font-size: .92em; }
+.markdown code { font-family: "Cascadia Mono", Consolas, Menlo, monospace; font-size: .92em; }
 .markdown table { border-collapse: collapse; }
 .markdown th, .markdown td { border: 1px solid var(--line); padding: 5px 10px; }
 .markdown blockquote { margin-left: 0; padding-left: 14px; border-left: 2px solid var(--line); color: var(--dim); }
