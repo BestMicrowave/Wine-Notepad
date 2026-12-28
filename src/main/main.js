@@ -289,9 +289,12 @@ function runWorker(workerData, onMessage) {
     worker.on('exit', () => resolve({ cancelled: true }));
   });
 }
-handle('search:start', (id, job) => {
+// The end of a search is sent the same way as its matches. A reply to the call
+// travels separately and can arrive before the last matches do.
+handle('search:start', async (id, job) => {
   searchWorker?.terminate();
-  return runWorker({ ...job, kind: 'search' }, (m) => win?.webContents.send('search-result', id, m));
+  const send = (m) => win?.webContents.send('search-result', id, m);
+  send(await runWorker({ ...job, kind: 'search' }, send));
 });
 handle('search:cancel', () => { searchWorker?.terminate(); });
 handle('search:replace', (job) => runWorker({ ...job, kind: 'replace' }));

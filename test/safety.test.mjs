@@ -35,7 +35,7 @@ test('saving over a file with unsaved edits in another tab asks, and keeps that 
   await stub('showSaveDialog', { filePath: file('a.txt') });
   await key('Control+S'); await answer('Cancel');
   assert.equal(read(file('a.txt')), 'original');
-  assert.ok((await tabs()).includes('a.txt'));
+  await until(async () => (await tabs()).includes('a.txt'));
   await key('Control+S'); await answer('Replace it');
   await until(() => read(file('a.txt')) === 'newcomer');
   await until(async () => (await page.locator('.tab.dirty').count()) === 0); // the file changes first, then the tab closes
@@ -48,10 +48,10 @@ test('bytes that are not text are never changed without asking', async () => {
   const bytes = Buffer.concat([Buffer.from('Ángel\n'), Buffer.from([0xff, 0x81])]);
   writeFileSync(file('odd.txt'), bytes);
   await openFile(file('odd.txt'));
-  assert.ok(await page.locator('#notice').isVisible());
+  await until(() => page.locator('#notice').isVisible());
   await type('x'); await key('Control+S'); await answer('Cancel');
   assert.ok(readFileSync(file('odd.txt')).equals(bytes));
-  assert.ok(await dirty());
+  await until(() => dirty());
   await key('Control+Z'); await key('Control+W');
   if (await page.locator('#ask').isVisible()) await answer("Don't save");
 });
@@ -66,7 +66,7 @@ test('half an emoji is reported, not silently dropped', async () => {
   await until(dirty);
   await key('Control+S'); await answer('Cancel');
   assert.equal(read(file('emoji.txt')), '😀 hi');
-  assert.ok(await dirty());
+  await until(() => dirty());
   await key('Control+S'); await answer('Replace it with');
   await until(() => read(file('emoji.txt')) === '\ufffd hi');
   await key('Control+W');
@@ -79,8 +79,8 @@ test('a file that vanishes and returns unchanged is still clean', async () => {
   await until(async () => (await page.locator('.tab.active.missing').count()) === 1);
   renameSync(file('away'), file('drive.txt'));
   await until(async () => (await page.locator('.tab.active.missing').count()) === 0);
-  assert.equal(await dirty(), false);
-  assert.equal(await page.locator('#notice').isVisible(), false);
+  await until(async () => await dirty() === false);
+  await until(async () => await page.locator('#notice').isVisible() === false);
   writeFileSync(file('drive.txt'), 'moved on');
   await until(async () => /moved on/.test(await text()));
 });
@@ -108,7 +108,7 @@ test('a chosen encoding survives changes from outside and a restart', async () =
   await until(async () => /追加/.test(await text()));
   await quit(); page = await launch();
   await until(async () => /追加/.test(await text()));
-  assert.match(await page.locator('#st-enc').textContent(), /Shift JIS/);
+  await until(async () => /Shift JIS/.test(await page.locator('#st-enc').textContent()));
   await key('Control+W');
 });
 
@@ -119,12 +119,27 @@ test('a conflict is remembered across restarts', async () => {
   await until(() => page.locator('#notice').isVisible());
   for (let i = 0; i < 2; i++) {
     await quit(); page = await launch();
-    assert.ok(await page.locator('#notice').isVisible(), `after restart ${i + 1}`);
+    await until(() => page.locator('#notice').isVisible());
   }
   assert.equal(read(file('c.txt')), 'two');
   await page.locator('#notice button', { hasText: 'Load that version' }).click();
   await until(async () => /^two/.test(await text()));
   await key('Control+W');
+});
+
+test('searching a folder counts every file, every time', async () => {
+  const many = path.join(root, 'many'); mkdirSync(many);
+  for (let i = 0; i < 5; i++) writeFileSync(path.join(many, `${i}.txt`), 'needle');
+  await stub('showOpenDialog', { filePaths: [many] }); await key('Control+Shift+O');
+  await until(() => page.locator('#tree .row', { hasText: '4.txt' }).isVisible());
+  await key('Control+Shift+F'); await page.fill('#s-query', 'needle');
+  for (let i = 0; i < 20; i++) {
+    await page.evaluate(() => { document.getElementById('s-status').textContent = 'Searching…'; });
+    await key('Enter');
+    await until(async () => await page.locator('#s-status').textContent() !== 'Searching…');
+    assert.equal(await page.locator('#s-status').textContent(), '5 matches in 5 files');
+  }
+  await key('Escape');
 });
 
 test('replacing in a folder leaves other tabs alone', async () => {
@@ -134,7 +149,7 @@ test('replacing in a folder leaves other tabs alone', async () => {
   await stub('showOpenDialog', { filePaths: [proj] }); await key('Control+Shift+O');
   await until(() => page.locator('#tree .row', { hasText: 'inside.txt' }).isVisible());
   await key('Control+Shift+F');
-  assert.equal(await page.locator('#s-scope').textContent(), 'In proj');
+  await until(async () => await page.locator('#s-scope').textContent() === 'In proj');
   await page.fill('#s-query', 'name'); await page.fill('#s-replace', 'title');
   await page.click('#s-replace-go'); await answer('Replace');
   await until(() => read(file('inside.txt')) === 'title');
@@ -155,7 +170,7 @@ test('Alt codes on the number pad do not switch tabs', async () => {
   const was = await active();
   await page.keyboard.down('Alt'); for (const n of [1, 2, 3]) await key(`Numpad${n}`); await page.keyboard.up('Alt');
   assert.equal(await active(), was);
-  assert.equal(await page.locator('#menu').isVisible(), false);
+  await until(async () => await page.locator('#menu').isVisible() === false);
 });
 
 test('closing tabs while Ctrl is held after Ctrl+Tab leaves Go to file working', async () => {

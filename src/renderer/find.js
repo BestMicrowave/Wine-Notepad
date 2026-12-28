@@ -7,6 +7,7 @@ const api = window.api;
 let actions;
 let turn = 0;
 let results = []; // { path, doc, matches }
+const running = new Map(); // search id -> called when that search ends
 let folder = null; // chosen from the sidebar, otherwise the open folder
 let tabsOnly = false;
 
@@ -31,7 +32,10 @@ export function initFind(a) {
     if (e.key === 'Escape') closeFind();
     else if (e.key === 'Enter' && e.target.tagName === 'INPUT') run();
   });
-  api.onSearch((id, file) => { if (id === turn) { results.push(file); drawFile(file); } });
+  api.onSearch((id, m) => {
+    if (m.type !== 'file') { running.get(id)?.(m); running.delete(id); }
+    else if (id === turn) { results.push(m); drawFile(m); }
+  });
 }
 
 const searchRoot = () => (tabsOnly ? null : folder || env.folder);
@@ -93,7 +97,12 @@ async function run() {
     if (matches.length) { const file = { path: doc.path, doc, matches }; results.push(file); drawFile(file); }
   }
   let done = {};
-  if (root) done = await api.search(id, { root, options: opts, include, skip: docs.filter((d) => d.path).map((d) => d.path) });
+  if (root) {
+    done = await new Promise((resolve) => {
+      running.set(id, resolve);
+      api.search(id, { root, options: opts, include, skip: docs.filter((d) => d.path).map((d) => d.path) });
+    });
+  }
   if (id !== turn) return false;
   if (done.error) { $('s-status').textContent = `Search stopped. ${done.error}`; return false; }
   const count = results.reduce((n, f) => n + f.matches.length, 0);

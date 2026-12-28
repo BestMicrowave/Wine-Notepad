@@ -1,5 +1,6 @@
 // Starts the real app in a scratch folder. Set APP_BIN to test a packaged build
-// and SHOTS to a folder to keep screenshots.
+// and SHOTS to a folder to keep screenshots. SLOW=8 slows the window down eightfold,
+// which shows up tests that look before the app has drawn.
 import assert from 'node:assert/strict';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -51,6 +52,7 @@ export function makeApp() {
       page = await app.firstWindow();
       page.on('pageerror', (e) => errors.push(e.message));
       page.on('console', (m) => { if (m.type() === 'error' && !/inline event handler|404/.test(m.text())) errors.push(m.text()); });
+      if (process.env.SLOW) await (await page.context().newCDPSession(page)).send('Emulation.setCPUThrottlingRate', { rate: Number(process.env.SLOW) });
       if (wait) { await page.waitForSelector('body[data-ready]'); await page.waitForTimeout(200); pid = await app.evaluate(() => process.pid); }
       return page;
     },

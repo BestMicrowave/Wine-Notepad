@@ -47,7 +47,7 @@ test('open folder, open a file, highlight it', async () => {
   await page.locator('#tree .row', { hasText: 'src' }).click();
   await page.locator('#tree .row', { hasText: 'app.js' }).click();
   await until(async () => (await tabs()).includes('app.js'));
-  assert.equal(await page.locator('#st-lang').textContent(), 'JavaScript');
+  await until(async () => await page.locator('#st-lang').textContent() === 'JavaScript');
   await until(() => page.evaluate(() => new Set([...document.querySelectorAll('#pane0 .view-line span[class*=mtk]')].map((n) => n.className)).size > 3));
   await page.waitForTimeout(500);
   await shot('editor');
@@ -55,7 +55,7 @@ test('open folder, open a file, highlight it', async () => {
 
 test('edit and save keeps the file, dirty mark clears', async () => {
   await key('Control+Home'); await key('Control+Shift+D'); await page.waitForTimeout(200);
-  assert.equal(await page.locator('.tab.active.dirty').count(), 1);
+  await until(async () => await page.locator('.tab.active.dirty').count() === 1);
   await key('Control+S');
   await until(() => readFileSync(file('src', 'app.js'), 'utf8').startsWith('// Greets people\n// Greets people\n'));
   await until(async () => (await page.locator('.tab.active.dirty').count()) === 0);
@@ -77,7 +77,7 @@ test('Ctrl+D edits several matches at once', async () => {
 test('go to file by typing part of its name', async () => {
   await key('Control+P'); await page.waitForTimeout(300); await type('other'); await shot('goto'); await key('Enter');
   await until(async () => (await page.locator('.tab.active .name').textContent()) === 'other.js');
-  assert.equal(await page.locator('#st-eol').textContent(), 'CRLF');
+  await until(async () => await page.locator('#st-eol').textContent() === 'CRLF');
 });
 
 test('find in files covers disk and unsaved tabs, replace changes both', async () => {
@@ -101,7 +101,7 @@ test('changes from other programs load, and never overwrite unsaved edits', asyn
   await page.waitForTimeout(300);
   writeFileSync(file('src', 'app.js'), 'let outside = 1;\n');
   await until(async () => /outside = 1/.test(await text()));
-  assert.equal(await page.locator('.tab.active.dirty').count(), 0);
+  await until(async () => await page.locator('.tab.active.dirty').count() === 0);
   await key('Control+Home'); await type('mine ');
   writeFileSync(file('src', 'app.js'), 'let outside = 2;\n');
   await until(() => page.locator('#notice').isVisible());
@@ -178,7 +178,7 @@ test('line tools and case', async () => {
 test('bookmarks', async () => {
   await key('Control+Home'); await key('Control+F2'); await key('Control+End'); await key('F2');
   await until(async () => /^Line 1,/.test(await page.locator('#st-pos').textContent()));
-  assert.equal(await page.locator('.bookmark').count(), 1);
+  await until(async () => await page.locator('.bookmark').count() === 1);
 });
 
 test('menus open by mouse and keyboard', async () => {
@@ -186,9 +186,9 @@ test('menus open by mouse and keyboard', async () => {
   await shot('menu');
   await page.locator('#menu button', { hasText: 'Word wrap' }).click();
   await key('Alt');
-  assert.ok(await page.locator('#menu').isVisible());
+  await until(() => page.locator('#menu').isVisible());
   await key('ArrowRight'); await key('Escape');
-  assert.equal(await page.locator('#menu').isVisible(), false);
+  await until(async () => await page.locator('#menu').isVisible() === false);
   await type('Z');
   await until(async () => /^Z?/.test(await text()) && /Z/.test(await text()));
 });
@@ -233,23 +233,23 @@ test('themes', async () => {
 test('a hidden sidebar stays hidden after a restart', async () => {
   await key('Control+K'); await key('Control+B');
   await quit(); page = await launch();
-  assert.equal(await page.locator('#sidebar').isVisible(), false);
+  await until(async () => await page.locator('#sidebar').isVisible() === false);
   await page.locator('.pane .view-lines').first().click();
   await key('Control+K'); await key('Control+B');
-  assert.ok(await page.locator('#sidebar').isVisible());
+  await until(() => page.locator('#sidebar').isVisible());
 });
 
 test('split view, then everything returns after restart', async () => {
   await key('Alt+Shift+Digit2'); await page.waitForTimeout(300);
-  assert.ok(await page.locator('#pane1').isVisible());
+  await until(() => page.locator('#pane1').isVisible());
   await shot('split');
   const was = await tabs();
   await quit(); page = await launch(file('src', 'other.js'));
   assert.deepEqual(await tabs(), [...was, 'other.js']);
-  assert.ok(await page.locator('#pane1').isVisible());
-  assert.ok(await page.locator('#tree .row', { hasText: 'app.js' }).isVisible());
+  await until(() => page.locator('#pane1').isVisible());
+  await until(() => page.locator('#tree .row', { hasText: 'app.js' }).isVisible());
   await key('Alt+Shift+Digit2');
-  assert.equal(await page.locator('#pane1').isVisible(), false);
+  await until(async () => await page.locator('#pane1').isVisible() === false);
 });
 
 test('close every tab', async () => {

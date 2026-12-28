@@ -1,7 +1,7 @@
 {
   "name": "wine-notepad",
   "productName": "Wine Notepad",
-  "version": "0.1.4",
+  "version": "0.1.5",
   "description": "A fast tabbed text editor and notepad",
   "author": "BestMicrowave",
   "repository": {
