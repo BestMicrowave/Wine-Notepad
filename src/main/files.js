@@ -18,12 +18,14 @@ export async function readText(file, { force, hint } = {}) {
   return { text: decode(buf, encoding), encoding, mtime: info.mtimeMs, damaged: !isLossless(buf, encoding), size: buf.length, end: endOf(buf) };
 }
 
-export async function writeText(file, text, encoding) {
+export async function writeText(file, text, encoding, openFile) {
   const buf = encode(text, encoding);
   if (decode(buf, encoding) !== text) return { lossy: true };
   await mkdir(path.dirname(file), { recursive: true });
-  await replaceBytes(file, buf);
-  return { mtime: (await stat(file)).mtimeMs };
+  await replaceBytes(file, buf, openFile);
+  const { mtimeMs } = await stat(file);
+  // If another program wrote in the meantime, that time is its own. 1 is a time no file has, so its version gets noticed.
+  return { mtime: (await readFile(file)).equals(buf) ? mtimeMs : 1 };
 }
 
 // Writes into the existing file, which keeps its permissions and links, and puts

@@ -1,13 +1,13 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { buildRegex, globFilter, replaceText, searchText } from '../src/shared/text-search.js';
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { open } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import nspell from 'nspell';
 import { decode, detect, encode, isBinary, isLossless } from '../src/main/encoding.js';
-import { readText, replaceBytes } from '../src/main/files.js';
+import { readText, replaceBytes, writeText } from '../src/main/files.js';
 import { makeHistory } from '../src/main/history.js';
 import { picturePath } from '../src/main/pictures.js';
 import { readAdded, wholeCharacters } from '../src/main/tail.js';
@@ -89,6 +89,22 @@ test('a failed save puts the old contents back', async () => {
   assert.equal(readFileSync(file, 'utf8'), 'the original contents');
   await replaceBytes(file, Buffer.from('short'));
   assert.equal(readFileSync(file, 'utf8'), 'short');
+  rmSync(dir, { recursive: true });
+});
+test('a save never takes another program\'s version for its own', async () => {
+  const dir = mkdtempSync(path.join(tmpdir(), 'save-'));
+  const file = path.join(dir, 'f.txt');
+  writeFileSync(file, 'before');
+  assert.equal((await writeText(file, 'mine', 'utf8')).mtime, statSync(file).mtimeMs);
+  // The other program writes just as this save ends.
+  const interrupted = async (...args) => {
+    const handle = await open(...args);
+    const close = handle.close.bind(handle);
+    handle.close = async () => { await close(); writeFileSync(file, 'theirs'); };
+    return handle;
+  };
+  assert.notEqual((await writeText(file, 'mine again', 'utf8', interrupted)).mtime, statSync(file).mtimeMs);
+  assert.equal(readFileSync(file, 'utf8'), 'theirs');
   rmSync(dir, { recursive: true });
 });
 test('paths, including a whole drive', () => {

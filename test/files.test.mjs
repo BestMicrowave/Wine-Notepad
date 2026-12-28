@@ -90,11 +90,13 @@ test('auto save writes files as you type, and only while it is on', async () => 
   await until(async () => (await page.locator('.tab.active.dirty').count()) === 0);
   await type(' and more');
   await until(() => read('story.txt') === 'Not yet and more');
-  // Another program's version is never overwritten.
+  // Another program's version is never overwritten. The window must not look for changes before the typing.
+  await page.evaluate(() => { document.hasFocus = () => false; });
   writeFileSync(file('story.txt'), 'From elsewhere');
   await type('!');
   await until(async () => (await notice()).includes('Another program changed'));
   assert.equal(read('story.txt'), 'From elsewhere');
+  await page.evaluate(() => { delete document.hasFocus; });
   await page.locator('#notice button', { hasText: 'Load that version' }).click();
   await until(async () => (await text()).includes('From elsewhere'));
   await command('File: Auto save');
