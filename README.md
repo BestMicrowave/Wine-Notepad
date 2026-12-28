@@ -1,4 +1,4 @@
-# Wine Notepad
+# <img src="build/icon.png" alt="" width="48" align="center"> Wine Notepad
 
 Wine Notepad is a text editor for Windows and a clone of [Sublime Text](https://www.sublimetext.com) and [Notepad++](https://notepad-plus-plus.org). It pairs Sublime Text's command palette and multiple cursors with Notepad++'s bookmarks, line tools and encoding support.
 
