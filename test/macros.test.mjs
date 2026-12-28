@@ -52,6 +52,10 @@ test('running to the end does every line once, also the last', async () => {
   await becomes('one\n- two;\n- three;\n- four;');
   await key('Control+z');
   await becomes('one\ntwo\nthree\nfour');
+  await start('1\n2\n3\n4\n5\n');
+  await command('Macro: Run to the end of the file');
+  await message('Ran the macro 5 times');
+  await becomes('- 1;\n- 2;\n- 3;\n- 4;\n- 5;\n');
 });
 
 test('running it a number of times', async () => {

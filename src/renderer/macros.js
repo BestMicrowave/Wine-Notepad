@@ -220,6 +220,8 @@ export async function playMacro(list, { times = 1, toEnd = false } = {}) {
       if (missed) break;
       runs++;
       if (toEnd && (seeks ? state() === before : linesLeft() >= left)) break;
+      // The empty line after the last line break is not one of the file's lines.
+      if (toEnd && !seeks && !linesLeft() && !model.getLineLength(model.getLineCount())) break;
       if (performance.now() - shown > 100) {
         draw(`Running the macro, ${runs.toLocaleString()} times so far. Press Esc to stop.`);
         await nextFrame();
