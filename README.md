@@ -72,7 +72,7 @@ npm start
 ### Releasing
 
 1. Raise the version with `npm version patch --no-git-tag-version` and push it to `main`.
-2. [Publish a release](https://github.com/BestMicrowave/Wine-Notepad/releases/new) whose tag matches the version, such as `v0.1.3`.
+2. [Publish a release](https://github.com/BestMicrowave/Wine-Notepad/releases/new) whose tag matches the version, such as `v0.1.3`. Leave **Set as a pre-release** unticked, because the app only offers full releases.
 
 GitHub then tests the app on Windows, builds the installer and adds it to the release. Installed copies offer the update within six hours, or the next time they start.
 
