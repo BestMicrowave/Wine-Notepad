@@ -20,7 +20,8 @@ const ON_MAC = {
 };
 const pressed = (k) => (mac ? ON_MAC[k] ?? k.replace('Control+', 'Meta+') : k);
 
-export async function until(check, ms = 6000) {
+// GitHub's machines sometimes stand still for several seconds.
+export async function until(check, ms = 20000) {
   const end = Date.now() + ms;
   while (!(await check())) {
     if (Date.now() > end) assert.fail(`timed out: ${check}`);
