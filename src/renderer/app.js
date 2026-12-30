@@ -7,7 +7,7 @@ import { drawTree, expandedFolders, initSidebar, markActive, setExpanded } from 
 import { closeAll, cycleTabs, drawTabs, forget, initTabs, lastUsed, pin, reopenClosed, step, use } from './tabs.js';
 import { initPickers, pickEncoding, pickFont, pickIndent, pickLanguage, pickTheme } from './pickers.js';
 import { closeFind, initFind, openFind, openFindInNotes } from './find.js';
-import { toggleTask, toHtml } from './markdown.js';
+import { toggleTask, toHtml, usePictureKey } from './markdown.js';
 import { printDocument } from './printing.js';
 import { initPanel, panelShows } from './panel.js';
 import { drawProblems, initProblems, nextProblem, toggleChecking, toggleProblems, watchForErrors } from './problems.js';
@@ -42,6 +42,7 @@ const settings = env.settings = { ...SETTINGS, ...(boot.settings.error ? {} : bo
 if (!THEMES[settings.theme]) settings.theme = SETTINGS.theme;
 useKeys(settings.keys);
 env.notesDir = boot.notesDir;
+usePictureKey(boot.pictureKey);
 env.folder = null;
 const session = boot.session?.tabs ? boot.session : null;
 let recent = [];

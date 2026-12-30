@@ -57,6 +57,31 @@ test('HTML, XML, YAML, CSS and JavaScript are checked by the app itself', async 
   await problems('No problems');
 });
 
+test('code that loads other files is only checked once it is trusted', async (t) => {
+  const code = '#include "own.h"\nint main(void) { return own }\n';
+  const asks = async () => /only if you know where it came from/.test(await text('#problems'));
+  writeFileSync(at('own.h'), 'extern int own;\n');
+  await open('own.c', code);
+  await problems('Not checked');
+  if (/isn't on this computer/.test(await text('#problems'))) { t.skip('no C compiler here'); return; }
+  assert.ok(await asks());
+  await page.locator('#problems button', { hasText: 'Check this file' }).click();
+  await problems('1 error');
+  await open('next.c', code);
+  await problems('Not checked');
+  await page.locator('#problems button', { hasText: 'everything in' }).click();
+  await problems('1 error');
+  await open('third.c', code);
+  await problems('1 error');
+  assert.ok(!await asks(), 'the whole folder is trusted');
+});
+
+test('only web pages are handed to the browser', async () => {
+  await app.evaluate(({ shell }) => { globalThis.opened = []; shell.openPath = async (file) => { globalThis.opened.push(file); return ''; }; });
+  for (const name of ['page.html', 'script.js', 'program.html.exe', 'PAGE.HTM']) await page.evaluate((file) => window.api.openInBrowser(file), at(name));
+  assert.deepEqual(await app.evaluate(() => globalThis.opened), [at('page.html'), at('PAGE.HTM')]);
+});
+
 test('files with a grammar of their own, and plain text, are left alone', async () => {
   await open('h.tsx', 'const a = <div className="x">hi</div>;\n');
   await until(async () => (await text('#problems')) === '.tsx files aren\'t checked for errors.');

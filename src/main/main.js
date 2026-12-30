@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import { app, BrowserWindow, clipboard, dialog, ipcMain, Menu, nativeTheme, net, protocol, screen, shell } from 'electron';
 import { mkdir, readdir, readFile, rm, stat, writeFile } from 'node:fs/promises';
 import { existsSync, readFileSync, statSync, watch } from 'node:fs';
@@ -31,14 +32,25 @@ let folderWatcher = null;
 let searchWorker = null;
 let migrationError = null;
 let afterFlush = null;
+// The preview puts this in the address of every picture. A document can't know it, so it can't
+// write such an address itself and claim to lie in another folder.
+const pictureKey = randomUUID();
 
 if (process.platform === 'win32') app.setAppUserModelId('com.winenotepad.app');
+const startedIn = process.cwd();
 if (!app.requestSingleInstanceLock()) app.exit(0);
+// Windows also looks for missing parts of a program in the current folder, which is the one of the
+// document that was opened. A download could bring such a part along.
+if (process.platform === 'win32') process.chdir(path.dirname(process.execPath));
 
 // The app has its own spell check. Electron's would fetch a dictionary from Google.
 app.on('session-created', (session) => {
   session.setSpellCheckerLanguages([]);
   session.setSpellCheckerEnabled(false);
+  // The window needs no camera, microphone, location or the like.
+  const allowed = (permission) => permission.startsWith('clipboard');
+  session.setPermissionRequestHandler((_contents, permission, answer) => answer(allowed(permission)));
+  session.setPermissionCheckHandler((_contents, permission) => allowed(permission));
 });
 
 protocol.registerSchemesAsPrivileged([
@@ -159,7 +171,7 @@ app.whenReady().then(() => {
   protocol.handle('app', (request) => {
     const url = new URL(request.url);
     const file = url.host === 'picture'
-      ? picturePath(...['src', 'dir', 'root'].map((name) => url.searchParams.get(name) || ''))
+      ? url.searchParams.get('key') === pictureKey && picturePath(...['src', 'dir', 'root'].map((name) => url.searchParams.get(name) || ''))
       : path.normalize(path.join(RENDERER, decodeURIComponent(url.pathname)));
     const allowed = file && (url.host === 'picture' || file.startsWith(RENDERER + path.sep));
     if (!allowed) return new Response('Not found', { status: 404 });
@@ -173,7 +185,7 @@ app.whenReady().then(() => {
       newNotes: notesDir(),
     });
   } catch (e) { migrationError = e.message; }
-  pendingPaths.push(...argPaths(process.argv, process.cwd()));
+  pendingPaths.push(...argPaths(process.argv, startedIn));
   createWindow();
   setTimeout(() => history.prune().catch(() => {}), 30000);
 });
@@ -203,7 +215,7 @@ handle('boot', async () => {
   const open = describe(pendingPaths);
   pendingPaths = [];
   return {
-    session, settings, backups, open, migrationError,
+    session, settings, backups, open, migrationError, pictureKey,
     notesDir: notesDir(), version: app.getVersion(), language: systemLanguage(),
   };
 });
@@ -347,7 +359,12 @@ handle('run:start', runner.start);
 handle('run:read', runner.read);
 handle('run:write', runner.write);
 handle('run:stop', runner.stop);
-handle('run:browser', async (file) => { const error = await shell.openPath(file); if (error) throw new Error(error); });
+handle('run:browser', async (file) => {
+  // Windows would run a script, whatever language was chosen for it here.
+  if (!/\.(x?html?|shtml)$/i.test(file)) throw new Error('Its name has to end in .html.');
+  const error = await shell.openPath(file);
+  if (error) throw new Error(error);
+});
 
 const updates = initUpdates({
   app,

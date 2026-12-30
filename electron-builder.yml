@@ -4,6 +4,8 @@ directories: { output: release, buildResources: build }
 files: [dist/**, package.json, "!node_modules/**"]
 afterPack: build/after-pack.mjs
 electronLanguages: [en-US, en]
+# Other programs can't use the app to run code of their own.
+electronFuses: { runAsNode: false, enableNodeOptionsEnvironmentVariable: false, onlyLoadAppFromAsar: true }
 publish: { provider: github, releaseType: release }
 win:
   target: [{ target: nsis, arch: [x64] }]

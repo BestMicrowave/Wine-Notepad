@@ -2,6 +2,7 @@
 import { $, el, openPalette, say } from './ui.js';
 import { baseName, dirName, isDirty, join, save } from './docs.js';
 import { hidePanel, panelShows, showPanel } from './panel.js';
+import { trustFile } from './problems.js';
 import { WINDOWS } from './system.js';
 import { runKey, usualFor } from '../shared/run-commands.js';
 import { makeConsole, placesIn } from '../shared/output.js';
@@ -62,6 +63,7 @@ async function start(doc, commands, usual) {
     return;
   }
   line(`> ${started.command}`, 'command');
+  trustFile(doc.model); // it has run, so it may be checked too
   running = { id: started.id, name, since: Date.now() };
   running.done = follow(running);
   state('Running…');
@@ -146,7 +148,9 @@ async function lookUp(parts) {
   // Only the lines that will be shown.
   for (const row of parts.map((p) => p.text).join('').split('\n').slice(-MOST)) for (const { path } of placesIn(row)) if (path && !known.has(path) && paths.size < 100) paths.add(path);
   if (!paths.size) return;
-  const list = [...paths];
+  // Looking for a file on another computer would hand that one this user's Windows sign-in.
+  const near = (path) => !WINDOWS || folder.startsWith('\\\\') || !fullPath(path).startsWith('\\\\');
+  const list = [...paths].filter(near);
   const found = await api.stat(list.map(fullPath));
   list.forEach((path, i) => known.set(path, !!found[i]));
 }

@@ -1,6 +1,7 @@
 // Underlines errors in code as you type, and lists them in the panel at the bottom.
 import * as monaco from 'monaco-editor';
 import { $, el, say } from './ui.js';
+import { baseName, dirName, within } from './docs.js';
 import { hidePanel, panelShows, showPanel } from './panel.js';
 
 const { MarkerSeverity } = monaco;
@@ -17,10 +18,11 @@ let app; // { current, editors, ed, settings, set, pathOf, languageName, focusEd
 let worker = null;
 let lastId = 0;
 const waiting = new Map();
-// model to { version, language, on, path, checked, large, missing, failed }. Models without one weren't looked at yet.
+// model to { version, language, on, path, checked, large, missing, untrusted, failed }. Models without one weren't looked at yet.
 const results = new WeakMap();
 const busy = new WeakSet();
 const timers = new WeakMap();
+const trusted = new WeakSet(); // models the user trusts until they are closed
 
 function howToCheck(model) {
   const language = model.getLanguageId();
@@ -58,7 +60,8 @@ async function checkXml(_model, text) {
   })) };
 }
 
-const askProgram = (model, text) => window.api.checkCode({ language: model.getLanguageId(), text, file: app.pathOf(model) });
+const isTrusted = (model) => trusted.has(model) || app.settings.trusted.some((dir) => within(app.pathOf(model), dir));
+const askProgram = (model, text) => window.api.checkCode({ language: model.getLanguageId(), text, file: app.pathOf(model), trusted: isTrusted(model) });
 
 // ---- checking ----------------------------------------------------------
 
@@ -91,7 +94,7 @@ async function check(model) {
     if (model.getVersionId() !== now.version || model.getLanguageId() !== now.language) { checkSoon(model); return; }
   }
   monaco.editor.setModelMarkers(model, 'check', (answer.problems ?? []).map((p) => markerOf(model, p)));
-  results.set(model, { ...now, checked: !!how, large: answer.large, missing: answer.missing, failed: answer.error });
+  results.set(model, { ...now, checked: !!how, large: answer.large, missing: answer.missing, untrusted: answer.untrusted, failed: answer.error });
   draw();
 }
 
@@ -115,6 +118,20 @@ function useSetting() {
   const { jsonDefaults } = monaco.json;
   jsonDefaults.setDiagnosticsOptions({ ...jsonDefaults.diagnosticsOptions, validate: on });
   for (const lang of [monaco.css.cssDefaults, monaco.css.scssDefaults, monaco.css.lessDefaults]) lang.setOptions({ ...lang.options, validate: on });
+}
+
+// Lets code load other files while it is checked.
+export function trustFile(model) {
+  trusted.add(model);
+  checkAgain((it) => it === model);
+}
+function trustFolder(folder) {
+  app.set('trusted', [...app.settings.trusted.filter((dir) => !within(dir, folder)), folder]);
+  checkAgain((model) => within(app.pathOf(model), folder));
+}
+function checkAgain(which) {
+  for (const model of monaco.editor.getModels()) if (results.get(model)?.untrusted && which(model)) { results.delete(model); check(model); }
+  draw();
 }
 
 export function toggleChecking() {
@@ -145,7 +162,7 @@ function draw() {
   const markers = model ? markersOf(model) : [];
   const result = model && results.get(model);
   const button = $('st-problems');
-  const unable = result?.checked && (result.missing || result.large || result.failed);
+  const unable = result?.checked && (result.missing || result.large || result.untrusted || result.failed);
   const text = markers.length ? summary(markers) : unable ? 'Not checked' : result?.checked ? 'No problems' : '';
   button.hidden = !text;
   button.textContent = text;
@@ -166,6 +183,14 @@ function why(model, result) {
   if (!result) return ['Checking…'];
   if (result.failed) return [`This file couldn't be checked. ${result.failed}`];
   if (result.large) return ['This file is too large to check for errors.'];
+  if (result.untrusted) {
+    const folder = dirName(app.pathOf(model) ?? '');
+    return [
+      'This code loads other files while it\'s checked, so check it only if you know where it came from. ',
+      el('button', { onclick: () => trustFile(model) }, 'Check this file'),
+      ...(folder ? [' or ', el('button', { onclick: () => trustFolder(folder) }, `everything in ${baseName(folder) || folder}`)] : []),
+    ];
+  }
   if (result.missing) return [`${result.missing} isn't on this computer, or not where programs are looked for, so this file can't be checked. Install it, then start the app again.`];
   if (!result.checked) {
     const ending = app.pathOf(model)?.match(/[^\\/](\.[^.\\/]+)$/)?.[1];

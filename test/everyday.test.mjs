@@ -71,6 +71,40 @@ test('the preview shows pictures from this computer, and only pictures', async (
   await shot('pictures');
 });
 
+test('a document can only show pictures through the check, and links show where they go', async () => {
+  const picture = (name) => `app://picture/?${new URLSearchParams({ src: path.join(trip, 'img', 'my logo.png'), dir: trip, root: '', key: name })}`;
+  const file = path.join(trip, 'crafted.md');
+  writeFileSync(file, `<svg><image href="${picture('a')}"/><image xlink:href="${picture('b')}"/><filter><feImage href="${picture('c')}"/></filter></svg>\n\n<table background="${picture('d')}"><tr><td background="${picture('e')}">x</td></tr></table>\n\n<video poster="${picture('f')}"></video>\n\n<img src="${picture('g')}">\n\n![own](img/my%20logo.png)\n\n<a href="https://elsewhere.example/" title="https://bank.example/">bank.example</a>\n`);
+  await app.evaluate(({ session }) => {
+    globalThis.answers = [];
+    session.defaultSession.webRequest.onCompleted({ urls: ['app://picture/*'] }, ({ url, statusCode }) => {
+      globalThis.answers.push([new URL(url).searchParams.get('key'), statusCode]);
+    });
+  });
+  await openFile(file);
+  await until(async () => (await page.locator('#preview img').last().evaluate((i) => i.complete && i.naturalWidth)) > 0);
+  await page.waitForTimeout(300);
+  const answers = await app.evaluate(({ session }) => {
+    session.defaultSession.webRequest.onCompleted(null);
+    return globalThis.answers;
+  });
+  const crafted = answers.filter(([key]) => key?.length === 1);
+  assert.ok(crafted.length, 'the crafted addresses were asked for');
+  assert.ok(crafted.every(([, status]) => status >= 400), `none is handed out: ${JSON.stringify(crafted)}`);
+  assert.equal(await page.locator('#preview img').first().evaluate((i) => i.naturalWidth), 0, 'nor through a plain picture');
+  assert.equal(await page.locator('#preview a').getAttribute('title'), 'https://elsewhere.example/');
+  await openFile(path.join(trip, 'trip.md'));
+});
+
+test('text that is nested too deeply does not stop the preview', async () => {
+  const file = path.join(trip, 'deep.md');
+  writeFileSync(file, `${'>'.repeat(20000)} a\n`);
+  await openFile(file);
+  await until(async () => /nested too deeply/.test(await page.locator('#preview').innerText()));
+  await openFile(path.join(trip, 'trip.md'));
+  await until(async () => /Trip/.test(await page.locator('#preview').innerText()));
+});
+
 test('printing uses the preview when it is showing', async () => {
   const { title, pages } = await printed();
   assert.equal(title, 'trip.md');

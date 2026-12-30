@@ -2,7 +2,10 @@
 import { marked } from 'marked';
 import DOMPurify from 'dompurify';
 
-let place = { dir: '', root: '' };
+let place = {};
+let key = '';
+// The main process only hands out pictures to addresses with this key.
+export const usePictureKey = (it) => { key = it; };
 
 // Checklist boxes remember the line they stand on, so ticking one can change the text.
 marked.use({ renderer: { checkbox: ({ checked, line }) => `<input type="checkbox"${checked ? ' checked=""' : ''}${line ? ` data-line="${line}"` : ' disabled=""'}> ` } });
@@ -28,7 +31,13 @@ export const toggleTask = (line) => (TASK.test(`${line} `) ? line.replace(/\[([ 
 // Pictures on this computer are served by the main process, which decides what may be shown.
 DOMPurify.addHook('beforeSanitizeAttributes', (node) => {
   const src = node.nodeName === 'IMG' && node.getAttribute('src');
-  if (src && !/^(https?|data):/i.test(src)) node.setAttribute('src', `app://picture/?${new URLSearchParams({ src, ...place })}`);
+  if (src && !/^(https?|data):/i.test(src)) node.setAttribute('src', `app://picture/?${new URLSearchParams({ src, ...place, key })}`);
+});
+
+// Pointing at a link shows where it really goes.
+DOMPurify.addHook('afterSanitizeAttributes', (node) => {
+  const href = node.nodeName === 'A' && node.getAttribute('href');
+  if (href) node.setAttribute('title', href);
 });
 
 // The only boxes a document may show are ones to tick.
@@ -39,9 +48,11 @@ DOMPurify.addHook('uponSanitizeElement', (node) => {
 // dir: the document's folder. root: the open folder, if it holds the document.
 export function toHtml(text, dir, root) {
   place = { dir, root };
-  return DOMPurify.sanitize(marked.parser(numberTasks(marked.lexer(text), text)), {
+  let html;
+  try { html = marked.parser(numberTasks(marked.lexer(text), text)); } catch { return '<p>This text is nested too deeply to preview.</p>'; }
+  return DOMPurify.sanitize(html, {
     FORBID_TAGS: ['style', 'form', 'button'],
-    FORBID_ATTR: ['style', 'id', 'class', 'srcset'],
+    FORBID_ATTR: ['style', 'id', 'class', 'srcset', 'background', 'poster'],
     ALLOWED_URI_REGEXP: /^(?:(?:https?|mailto|app):|[^a-z]|[a-z+.-]+(?:[^a-z+.:-]|$))/i,
   });
 }

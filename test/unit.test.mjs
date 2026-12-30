@@ -13,6 +13,7 @@ import { readText, renamePath, replaceBytes, retry, writeText } from '../src/mai
 import { makeHistory } from '../src/main/history.js';
 import { newNotePath } from '../src/main/notes.js';
 import { picturePath } from '../src/main/pictures.js';
+import { loadsFiles } from '../src/shared/outside.js';
 import { findProgram, programEnv } from '../src/main/programs.js';
 import { makeQueue } from '../src/main/queue.js';
 import { makeRunner } from '../src/main/runner.js';
@@ -410,6 +411,40 @@ test('code is checked with the languages on this computer, and never run', async
   rmSync(cwd, { recursive: true });
 });
 
+test('code that loads other files is only checked when it is trusted', async () => {
+  const loads = {
+    c: [
+      '#include "a.h"', '#include "//elsewhere/share/a.h"', '#include <//elsewhere/a.h>', '#include <../../../dev/zero>', '#include <C:/a.h>', '#include NAME',
+      '%:include "a.h"', '??=include "a.h"', '#inc\\\nlude "a.h"', '#inc\\ \t\nlude "a.h"', '#inc\\\r\nlude "a.h"', '# /* x */ include /* <stdio.h> */ "a.h"', '#/**/include"a.h"', '#include_next <a.h>', '#import "a.h"', '#embed "/dev/zero"',
+      '#line 3 "//elsewhere/a.c"', '# 1 "//elsewhere/a.c"', '#if __has_include("//elsewhere/a.h")', '#pragma GCC dependency "//elsewhere/a.h"', '_Pragma("GCC dependency \\"//elsewhere/a.h\\"")', 'import "a.h";', 'export import a;',
+      'char *a = "/*";\n#include "//elsewhere/a.h"\nchar *b = "*/";', '/* x */ # include "a.h"', '/* x\n*/#include "a.h"', '\0#include "a.h"', '// ??/\n#include "a.h"',
+      '#define J(a, b) a##b\n#if J(__has_, include)("//elsewhere/a.h")\n#endif', '#define P(x) _Pragma(#x)', '__pragma(GCC dependency "//elsewhere/a.h")', '#pragma include_alias(<stdio.h>, <//elsewhere/a.h>)\n#include <stdio.h>',
+      '__asm { .include "//elsewhere/a.h" }', '#define A __asm__\n(void)0;', '/**/import "//elsewhere/a.h";', '#ident "a"',
+    ],
+    powershell: ['using module //elsewhere/share/a.psd1', 'USING  Module a', 'us`ing `\nmodule a', 'using <# x #> module a', 'using assembly a.dll', 'using # x\n module a', 'configuration A { Import-DscResource -ModuleName a }'],
+  };
+  const alone = {
+    c: ['#include <stdio.h>\n#  include <sys/types.h>\r\n#include<c++/v.h> // x\n', '#define line 1\n#pragma once\n#ifdef A\n#\n#elif B\n#else\n#endif\n', '#define S(x) #x\nint important = 5 % 3; // #1, not "#2"', '#pragma GCC diagnostic push\n__asm__ ("nop");\n'],
+    powershell: ['using namespace System.IO\n', '# Using the Az module\n$using:module\n', 'Import-Module a\n'],
+    python: ['import os\n'],
+  };
+  for (const [language, list] of Object.entries(loads)) for (const text of list) assert.ok(loadsFiles(language, `x\n${text}\n`), text);
+  for (const [language, list] of Object.entries(alone)) for (const text of list) assert.ok(!loadsFiles(language, text), text);
+  assert.ok(loadsFiles('cpp', '#include "a.h"'));
+  const start = Date.now();
+  for (const text of ['#/**/', '#/**//', '# ', '\n', ' ', '*/', '*/ ', '\\ ', '#include <a', '_', '#include <a.', '#\n']) loadsFiles('c', (text[0] === '#' ? '#' : '') + text.repeat(200000));
+  for (const text of ['<# #>', '#a', '#a\n', '`', '<#']) loadsFiles('powershell', `using ${text.repeat(200000)}`);
+  assert.ok(Date.now() - start < 5000, 'crafted text is looked through quickly');
+
+  const cwd = mkdtempSync(path.join(tmpdir(), 'wine-check-'));
+  writeFileSync(path.join(cwd, 'own.h'), 'int own;\n');
+  const job = { language: 'c', text: '#include "own.h"\nint main(void) { return own; }\n', file: path.join(cwd, 'a.c'), cwd: tmpdir() };
+  const { problems, missing } = await checkCode({ ...job, trusted: true });
+  assert.deepEqual(await checkCode(job), missing ? { missing } : { untrusted: true });
+  if (!missing) assert.deepEqual(problems, [], 'its own files are found once it is trusted');
+  rmSync(cwd, { recursive: true });
+});
+
 test('commands that run a file', () => {
   const file = '/a b/it\'s $x".py';
   assert.equal(fillIn('python3 {file} -x', { file }), `python3 '/a b/it'\\''s $x".py' -x`);
@@ -459,12 +494,13 @@ test('a program gets input, says how it ended, and can be stopped', async () => 
     }
   };
   const node = ['node {file}'];
-  const [hello, stopped, much, missing, typed] = await Promise.all([
+  const [hello, stopped, much, missing, typed, odd] = await Promise.all([
     run('a é.js', 'process.stdin.once("data", (d) => { console.log("hi " + String(d).trim(), process.cwd()); console.error("bad"); process.exit(3); });', node, { input: 'Zoë\n' }),
     run('b.js', 'const c = require("child_process").spawn(process.execPath, ["-e", "setInterval(() => {}, 1000)"], { stdio: "inherit" }); console.log("child", c.pid, "started"); setInterval(() => {}, 1000);', node, { stopAt: 'started' }),
     run('c.js', 'for (let i = 0; i < 60000; i++) console.log("line " + i);', node),
     run('d.js', '', ['no-such-program {file}', 'nor-this-one {file}']),
     run('e.js', 'console.log(process.argv[2])', ['node {file} "{name}"'], { typed: true }),
+    run('100%PATH% & $(echo x) `y` ^.js', 'console.log(process.argv[2])', ['node {file} "{name}"'], { typed: true }),
   ]);
   assert.equal(hello.stdout.trim().normalize(), `hi Zoë ${hello.stdout.includes('/private') ? '/private' : ''}${dir}`);
   assert.deepEqual([hello.stderr.trim(), hello.code, hello.stopped], ['bad', 3, false]);
@@ -476,6 +512,7 @@ test('a program gets input, says how it ended, and can be stopped', async () => 
   assert.equal(much.stdout.trim().split(/\r?\n/).at(-1), 'line 59999');
   assert.deepEqual(missing, { missing: true });
   assert.equal(typed.stdout.trim(), 'e.js');
+  assert.equal(odd.stdout.trim(), '100%PATH% & $(echo x) `y` ^.js', 'nothing in a name is run or filled in');
   runner.stopAll();
   rmSync(dir, { recursive: true, maxRetries: 5 });
 });

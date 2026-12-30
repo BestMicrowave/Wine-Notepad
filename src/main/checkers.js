@@ -2,9 +2,10 @@
 // The code is only read, never run, and it goes in as text, so unsaved changes count.
 import { spawn } from 'node:child_process';
 import path from 'node:path';
+import { loadsFiles } from '../shared/outside.js';
 import { endProgram, findProgram, programEnv } from './programs.js';
 
-const LONGEST_WAIT = 20000;
+const LONGEST_WAIT = 10000;
 const MOST = 200; // problems shown for one file
 
 // Things in the user's own surroundings that would run other code first.
@@ -135,23 +136,27 @@ const CHECKERS = {
 };
 const RUFF = { programs: ['ruff'], args: (file) => ['check', '--isolated', '--select=E9,F', '--output-format=json', '--no-cache', '--quiet', '--stdin-filename', file || 'untitled.py', '-'], read: readRuff, fine: [0, 1] };
 
-async function check({ programs, args, read, fine }, { text, file, cwd }) {
-  for (const name of programs) {
-    const program = await findProgram(name, { env: env() });
-    const answer = program && await ask(program, args(file), text, cwd);
+const programsOf = async ({ programs }) => (await Promise.all(programs.map((name) => findProgram(name, { env: env() })))).filter(Boolean);
+
+async function check(checker, { text, file, cwd }) {
+  const { args, read, fine } = checker;
+  for (const program of await programsOf(checker)) {
+    const answer = await ask(program, args(file), text, cwd);
     if (!answer || !fine.includes(answer.code)) continue;
     try { return read(answer); } catch { /* not the program it seemed to be */ }
   }
   return null;
 }
 
-// Gives { problems: [{ line, column, endLine, endColumn, message, warning }] }, or { missing: 'Python' }
-// when the language can't be checked on this computer.
+// Gives { problems: [{ line, column, endLine, endColumn, message, warning }] }, { missing: 'Python' }
+// when the language can't be checked on this computer, or { untrusted: true } when the code loads
+// other files and the user hasn't said that it may.
 // cwd: a folder of the app's own, so that nothing beside the file is loaded.
-export async function checkCode({ language, text, file, cwd }) {
+export async function checkCode({ language, text, file, cwd, trusted = false }) {
   // Options in the first line of a script are for running it.
   const job = { text: text.replace(/^#!.*/, '#'), file, cwd };
   const checker = CHECKERS[language];
+  if (!trusted && loadsFiles(language, job.text)) return (await programsOf(checker)).length ? { untrusted: true } : { missing: checker.name };
   let [found, more] = await Promise.all([check(checker, job), language === 'python' ? check(RUFF, job) : null]);
   if (!found && !more) return { missing: checker.name };
   // Python itself knows best which grammar it has.

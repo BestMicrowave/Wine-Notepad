@@ -62,7 +62,9 @@ export function makeRunner({ temp }) {
       const { dir, name: stem, base } = path.parse(file);
       if (command.includes('{out}')) scratch ??= await mkdtemp(path.join(temp, 'wine-notepad-'));
       const values = { file, name: base, folder: dir, out: path.join(scratch ?? temp, stem + (WINDOWS ? '.exe' : '')) };
-      const line = fillIn(program ? command.replace(name, '{program}') : command, { ...values, program }, WINDOWS);
+      const own = { ...values, program };
+      if (WINDOWS) for (const it of Object.keys(own)) if (own[it]) { env[`WINE_NOTEPAD_${it}`] = own[it]; own[it] = `%WINE_NOTEPAD_${it}%`; } // a name can hold a % itself
+      const line = fillIn(program ? command.replace(name, '{program}') : command, own, WINDOWS);
       const child = inShell(line, { cwd: dir, env });
       const run = { id: ++last, child, start: Date.now(), parts: [], size: 0, reader: null, ended: null, stopped: false };
       runs.set(run.id, run);

@@ -9,6 +9,7 @@ export const SETTINGS = {
   keys: {}, // shortcuts the user chose, by command
   macros: [], lastMacro: null,
   checkErrors: true,
+  trusted: [], // folders whose code may load other files while it is checked
   run: {}, // commands the user chose, by language
   panelHeight: 250,
   spelling: null, spellingLanguage: '', words: [], // null and '' follow the language of the system
