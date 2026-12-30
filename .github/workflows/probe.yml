@@ -1,0 +1,24 @@
+name: Probe
+on:
+  push:
+    branches: [try-security]
+permissions:
+  contents: read
+jobs:
+  dlls:
+    runs-on: windows-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      - run: node build.mjs
+      - run: npx electron-builder --win dir --x64 --publish never
+      - run: curl.exe -fsSL -o setup.exe https://github.com/BestMicrowave/Wine-Notepad/releases/download/v0.2.0/Wine-Notepad-Setup-0.2.0.exe
+      - run: Start-Process -Wait -FilePath .\setup.exe -ArgumentList /S
+      - run: node .github/probe/probe.mjs
