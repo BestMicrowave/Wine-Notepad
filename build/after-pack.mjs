@@ -13,8 +13,8 @@ export default function afterPack({ appOutDir, packager, electronPlatformName })
 
 // The installer adds these itself.
 const ADDED = ['resources\\app-update.yml', 'resources\\elevate.exe', 'uninstallerIcon.ico'];
-// What is left out now can still be there from an earlier version.
-const KNOWN = [...ADDED, ...UNUSED];
+// What is left out or has another name now can still be there from an earlier version.
+const KNOWN = [...ADDED, ...UNUSED, 'electron_wer.dll'];
 
 // Writes the list that installer.nsh uses, so that uninstalling takes away these files and nothing else.
 function listFiles(appOutDir, list) {
